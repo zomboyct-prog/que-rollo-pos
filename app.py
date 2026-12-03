@@ -29,6 +29,11 @@ NOMBRE_SHEET = os.getenv("SHEET_NAME", "Ventas_RolesCanela")
 PRODUCTO_BASE = "Rol de Canela Base"
 RENDIMIENTO_LOTE = 12
 PRECIO_PIEZA_DEFAULT = 55
+PRECIO_CAFE_DEFAULT = 50
+PRECIO_COMBO_DEFAULT = 95
+META_ROLES_STAND = 100
+META_PRESUPUESTO_STAND = 2500.0
+SLOGAN_MARCA = "Mucho rollo, mucho sabor"
 
 # Datos para Transferencia
 TRANSFER_CLABE = "722969040850564557"
@@ -52,15 +57,21 @@ COLOR_CORAL = (255, 173, 173)
 COLOR_CAFE_OSCURO = (45, 27, 20)
 COLOR_BLANCO = (255, 255, 255)
 
+# Receta exacta del proyecto (Masa + Relleno + Frosting para 12 roles)
 RECETA_ROL = {
-    "Harina de trigo": 600.0,
-    "Azúcar": 120.0,
-    "Mantequilla": 140.0,
-    "Canela molida": 35.0,
-    "Queso crema": 220.0,
-    "Leche": 240.0,
-    "Levadura": 12.0,
-    "Sal": 8.0,
+    "Harina de trigo": 570.0,
+    "Leche en polvo": 30.0,
+    "Levadura seca": 15.0,
+    "Leche": 270.0,
+    "Vainilla": 37.0,
+    "Azúcar blanca": 60.0,
+    "Azúcar mascabado": 80.0,
+    "Azúcar pulverizada": 60.0,
+    "Sal": 7.0,
+    "Huevo": 2.0,
+    "Mantequilla": 210.0,
+    "Queso crema": 160.0,
+    "Canela molida": 10.0,
 }
 
 SABORES_MENU = [
@@ -71,6 +82,14 @@ SABORES_MENU = [
     "Rol Dulce de Leche",
     "Rol Frutos Rojos",
     "Rol Hershey's Cookies",
+]
+
+CAFES_MENU = [
+    "Café Caramelo",
+    "Café Vainilla",
+    "Café Avellana",
+    "Café Baileys",
+    "Café Clásico (Americano)",
 ]
 
 
@@ -299,7 +318,7 @@ def render_banner():
             {img_html}
             <div>
                 <p class="qr-banner-title">QUÉ ROLLO POS</p>
-                <p class="qr-banner-sub">Roles de Canela Artesanales • Punto de Venta, Bodega y Finanzas</p>
+                <p class="qr-banner-sub">{SLOGAN_MARCA} • Roles de Canela, Café, Bodega y Finanzas</p>
             </div>
         </div>
         """,
@@ -629,7 +648,7 @@ class TicketRolesCanela(FPDF):
         self.set_xy(18, 30)
         self.set_text_color(*COLOR_CREMA)
         self.set_font("helvetica", "B", 10)
-        self.cell(135, 6, texto_pdf_seguro("ROLES DE CANELA ARTESANALES & MÁS"), border=0, align="L")
+        self.cell(135, 6, texto_pdf_seguro(f"ROLES DE CANELA & MÁS  •  {SLOGAN_MARCA.upper()}"), border=0, align="L")
 
         self.set_xy(18, 43.8)
         self.set_text_color(*COLOR_BLANCO)
@@ -1051,10 +1070,32 @@ if st.session_state["role"] == "admin":
 # ==========================================
 #          PESTAÑA 1: PUNTO DE VENTA
 # ==========================================
+TIPOS_VENTA = [
+    "🥐 Rol Individual ($55)",
+    "🔥 Promo: 1 Rol + 1 Café ($95)",
+    "☕ Café Individual ($50)",
+]
+
+
+def actualizar_precio_por_tipo():
+    tipo = st.session_state.get("pos_tipo_venta", TIPOS_VENTA[0])
+    if "Promo" in tipo:
+        st.session_state["pos_precio"] = int(PRECIO_COMBO_DEFAULT)
+        st.session_state["efectivo_rapido"] = int(PRECIO_COMBO_DEFAULT)
+    elif "Café" in tipo:
+        st.session_state["pos_precio"] = int(PRECIO_CAFE_DEFAULT)
+        st.session_state["efectivo_rapido"] = int(PRECIO_CAFE_DEFAULT)
+    else:
+        st.session_state["pos_precio"] = int(PRECIO_PIEZA_DEFAULT)
+        st.session_state["efectivo_rapido"] = int(PRECIO_PIEZA_DEFAULT)
+
+
 def limpiar_campos_pos():
     st.session_state["pos_cliente"] = ""
     st.session_state["pos_whatsapp"] = ""
+    st.session_state["pos_tipo_venta"] = TIPOS_VENTA[0]
     st.session_state["pos_producto"] = SABORES_MENU[0]
+    st.session_state["pos_cafe"] = CAFES_MENU[0]
     st.session_state["pos_cantidad"] = 1
     st.session_state["pos_precio"] = int(PRECIO_PIEZA_DEFAULT)
     st.session_state["pos_metodo"] = "Efectivo"
@@ -1068,16 +1109,20 @@ with tab_ventas:
         limpiar_campos_pos()
     elif isinstance(st.session_state.get("pos_precio"), float):
         st.session_state["pos_precio"] = int(round(st.session_state["pos_precio"]))
+    if "pos_tipo_venta" not in st.session_state:
+        st.session_state["pos_tipo_venta"] = TIPOS_VENTA[0]
+    if "pos_cafe" not in st.session_state:
+        st.session_state["pos_cafe"] = CAFES_MENU[0]
 
     h_col1, h_col2 = st.columns([8, 1])
     h_col1.subheader("💰 Cobrar y Registrar Pedido")
     with h_col2:
         boton_info(
             "¿Cómo funciona el Punto de Venta?",
-            "• ACTIVA: Venta cobrada al momento (suma a tu caja).\n"
-            "• APARTADO: Descuenta del stock pero queda 'Por Cobrar' hasta que recibas el pago.\n"
-            "• Transferencia: Muestra tu CLABE y tu QR en pantalla. Si aún no cae el depósito, el sistema lo guarda como APARTADO hasta que lo confirmes.\n"
-            "• WhatsApp: Si pones el número del cliente (o lo dejas vacío para elegirlo en tu app), te da un botón para enviarle su comprobante en 1 clic."
+            "• Rol Individual ($55) y Promo 1 Rol + 1 Café ($95): Descuentan 1 rol del stock base por unidad.\n"
+            "• Café Individual: Se cobra en caja sin descontar piezas de rol del inventario.\n"
+            "• ACTIVA vs APARTADO: ACTIVA suma a caja al momento; APARTADO queda 'Por Cobrar' hasta confirmar el pago.\n"
+            "• Transferencia: Muestra tu CLABE y QR en pantalla. Si aún no cae, se guarda como APARTADO."
         )
 
     # Semáforo visual de stock
@@ -1131,20 +1176,55 @@ with tab_ventas:
             key="pos_whatsapp",
         )
 
-        producto_seleccionado = st.selectbox(
-            "🥐 Sabor / Presentación",
-            SABORES_MENU + ["Caja 6 Roles (Promo)"],
-            help="Elige el sabor del rol o la caja promocional de 6 piezas.",
-            key="pos_producto",
+        tipo_venta = st.radio(
+            "🛍️ ¿Qué vas a cobrar?",
+            TIPOS_VENTA,
+            horizontal=True,
+            key="pos_tipo_venta",
+            on_change=actualizar_precio_por_tipo,
         )
+
+        if tipo_venta == TIPOS_VENTA[1]:
+            c_rol, c_caf = st.columns(2)
+            rol_elegido = c_rol.selectbox(
+                "🥐 Sabor del Rol",
+                SABORES_MENU,
+                key="pos_producto",
+            )
+            cafe_elegido = c_caf.selectbox(
+                "☕ Sabor del Café",
+                CAFES_MENU,
+                key="pos_cafe",
+            )
+            producto_seleccionado = f"Combo: {rol_elegido} + {cafe_elegido}"
+            etiqueta_precio = "Precio del combo ($)"
+        elif tipo_venta == TIPOS_VENTA[2]:
+            cafe_elegido = st.selectbox(
+                "☕ Sabor del Café",
+                CAFES_MENU,
+                help="Venta de café individual (no descuenta roles del stock).",
+                key="pos_cafe",
+            )
+            producto_seleccionado = cafe_elegido
+            etiqueta_precio = "Precio por café ($)"
+        else:
+            rol_elegido = st.selectbox(
+                "🥐 Sabor del Rol",
+                SABORES_MENU,
+                help="Elige cualquiera de los 7 sabores del menú oficial.",
+                key="pos_producto",
+            )
+            producto_seleccionado = rol_elegido
+            etiqueta_precio = "Precio por rol ($)"
+
         c_cant, c_prec = st.columns(2)
         cantidad_input = c_cant.number_input("Cantidad", min_value=1, step=1, key="pos_cantidad")
         precio_unitario_input = c_prec.number_input(
-            "Precio por pieza ($)",
+            etiqueta_precio,
             min_value=0,
             step=5,
             format="%d",
-            help="Precio estándar: $55 por rol.",
+            help="Puedes ajustar el precio manualmente si aplicas algún descuento especial.",
             key="pos_precio",
         )
 
@@ -1207,14 +1287,9 @@ with tab_ventas:
                 key="pos_transfer_ok",
             )
 
-    unidades_a_descontar = cantidad_input * 6 if producto_seleccionado == "Caja 6 Roles (Promo)" else cantidad_input
-    if producto_seleccionado == "Caja 6 Roles (Promo)":
-        precio_caja = 300 if precio_unitario_input == PRECIO_PIEZA_DEFAULT else precio_unitario_input * 6
-        total_venta = int(round(cantidad_input * precio_caja))
-    else:
-        total_venta = int(round(cantidad_input * precio_unitario_input))
-
-    precio_promedio = total_venta / unidades_a_descontar if unidades_a_descontar > 0 else 0.0
+    unidades_a_descontar = 0 if tipo_venta == TIPOS_VENTA[2] else cantidad_input
+    total_venta = int(round(cantidad_input * precio_unitario_input))
+    precio_promedio = total_venta / cantidad_input if cantidad_input > 0 else 0.0
 
     # Estado real que se guardará en Google Sheets
     if metodo_pago == "Transferencia" and not transferencia_confirmada:
@@ -1233,7 +1308,7 @@ with tab_ventas:
                 <div style="font-size:0.9rem; font-weight:800; letter-spacing:1px;">{etiqueta_total}</div>
                 <div style="font-size:2.6rem; font-weight:900; line-height:1.15;">${total_venta:,}</div>
                 <div style="font-size:0.85rem; font-weight:700; margin-top:4px;">
-                    {unidades_a_descontar} pza(s) • {producto_seleccionado} • {metodo_pago}
+                    {cantidad_input}x {producto_seleccionado} • {metodo_pago}
                 </div>
             </div>
             """,
@@ -1291,8 +1366,8 @@ with tab_ventas:
         )
 
         if st.button(texto_btn_cobro, type="primary", use_container_width=True):
-            if unidades_a_descontar > stock_base_global:
-                st.error(f"❌ Stock insuficiente: necesitas {unidades_a_descontar} pza(s) y solo tienes {stock_base_global}.")
+            if unidades_a_descontar > 0 and unidades_a_descontar > stock_base_global:
+                st.error(f"❌ Stock insuficiente: necesitas {unidades_a_descontar} rol(es) y solo tienes {stock_base_global}.")
             else:
                 ahora = datetime.datetime.now()
                 semana_txt = f"Semana {ahora.isocalendar()[1]}"
@@ -1306,14 +1381,15 @@ with tab_ventas:
 
                 if sheet_v and sheet_inv:
                     try:
-                        cel_base = sheet_inv.find(PRODUCTO_BASE)
-                        sheet_inv.update_cell(cel_base.row, 2, nuevo_stock)
+                        if unidades_a_descontar > 0:
+                            cel_base = sheet_inv.find(PRODUCTO_BASE)
+                            sheet_inv.update_cell(cel_base.row, 2, nuevo_stock)
                         sheet_v.append_row([
                             folio,
                             semana_txt,
                             fecha_completa,
                             cliente_input.strip() if cliente_input.strip() else "Mostrador",
-                            unidades_a_descontar,
+                            cantidad_input,
                             total_venta,
                             round(precio_promedio, 2),
                             nuevo_stock,
@@ -1324,19 +1400,19 @@ with tab_ventas:
                         ])
                         pdf_bytes = generar_pdf_ticket(
                             folio, semana_txt, fecha_completa, cliente_input,
-                            unidades_a_descontar, total_venta, precio_promedio,
+                            cantidad_input, total_venta, precio_promedio,
                             metodo_pago, pago_guardar, cambio, estado_guardar, producto_seleccionado
                         )
                         wa_url = construir_link_whatsapp(
                             whatsapp_input, folio, fecha_completa, cliente_input,
-                            producto_seleccionado, unidades_a_descontar, total_venta,
+                            producto_seleccionado, cantidad_input, total_venta,
                             metodo_pago, estado_guardar
                         )
                         st.session_state["ultimo_ticket"] = {
                             "folio": folio,
                             "pdf": pdf_bytes,
                             "wa_url": wa_url,
-                            "msg": f"✅ Registro #{folio} guardado como **{estado_guardar}**. Stock restante: **{nuevo_stock} pzas**.",
+                            "msg": f"✅ Registro #{folio} guardado como **{estado_guardar}**. Stock de roles: **{nuevo_stock} pzas**.",
                         }
                         st.session_state["reset_pos_flag"] = True
                         st.cache_data.clear()
@@ -1395,12 +1471,14 @@ with tab_ventas:
                             st.rerun()
 
                 if col_acc2.button("🚫 CANCELAR Y DEVOLVER STOCK", use_container_width=True):
-                    with st.spinner("Cancelando y devolviendo piezas..."):
+                    with st.spinner("Cancelando registro..."):
                         sheet_v.update_cell(ultima_fila_idx, 11, "CANCELADO")
-                        ajustar_stock_hoja(
-                            sheet_inv, PRODUCTO_BASE, cant_cancel,
-                            unidad="pza", categoria="Producto Terminado"
-                        )
+                        es_solo_cafe = normalizar_texto(producto_ultima).startswith("cafe")
+                        if not es_solo_cafe:
+                            ajustar_stock_hoja(
+                                sheet_inv, PRODUCTO_BASE, cant_cancel,
+                                unidad="pza", categoria="Producto Terminado"
+                            )
                         st.cache_data.clear()
                         st.rerun()
             except Exception as e:
@@ -1904,7 +1982,25 @@ if st.session_state["role"] == "admin":
         k4, k5, k6 = st.columns(3)
         k4.metric("⏳ Por Cobrar (Apartados)", f"${monto_apartado:,.2f}")
         k5.metric("🧾 Ticket Promedio", f"${ticket_promedio:,.2f}")
-        k6.metric("🥐 Piezas Vendidas", f"{int(unidades_vendidas_total)}")
+        k6.metric("🥐 Unidades Vendidas", f"{int(unidades_vendidas_total)}")
+
+        # --- META DEL PROYECTO: 100 ROLES PARA FINANCIAR EL STAND ($2,500) ---
+        roles_hist_vendidos = 0
+        if not df_v.empty and col_v_cant:
+            df_meta = df_v.copy()
+            df_meta["Cant_num"] = limpiar_numero_serie(df_meta[col_v_cant])
+            if col_v_estado:
+                df_meta = df_meta[~df_meta[col_v_estado].apply(normalizar_texto).isin(["cancelado", "apartado"])]
+            if col_v_prod:
+                df_meta = df_meta[~df_meta[col_v_prod].apply(normalizar_texto).str.startswith("cafe")]
+            roles_hist_vendidos = int(df_meta["Cant_num"].sum())
+
+        st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+        progreso_meta = min(1.0, roles_hist_vendidos / META_ROLES_STAND) if META_ROLES_STAND > 0 else 1.0
+        st.progress(
+            progreso_meta,
+            text=f"🎯 Meta del Proyecto (Stand ${META_PRESUPUESTO_STAND:,.0f}): {roles_hist_vendidos} / {META_ROLES_STAND} roles cobrados ({int(progreso_meta * 100)}%)"
+        )
 
         # --- BOTONES DE DESCARGA DE REPORTE ---
         st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
@@ -1990,9 +2086,19 @@ if st.session_state["role"] == "admin":
         sim_h1.markdown("#### 🧮 Simulador de Rentabilidad por Costo Unitario")
         with sim_h2:
             boton_info(
-                "Simulador de Margen",
-                "Ingresa cuánto te cuesta producir 1 rol en insumos y empaque para calcular tu ganancia neta real y porcentaje de margen sobre las piezas vendidas."
+                "Simulador basado en el Costeo Real de Qué Rollo",
+                "Según tu costeo oficial por lote de 12 roles:\n"
+                "• Masa ($55.33) + Relleno ($45.58) + Frosting ($34.21) = $11.26 por rol.\n"
+                "• Empaque individual (caja 10x10 $2.97 + sticker $4.00) = $6.97.\n"
+                "• Costo total con toppings: entre $18.23 (Clásico) y $23.02 (Ferrero). Promedio: $21.23."
             )
+
+        costo_unit_est = st.number_input(
+            "Costo unitario estimado por pieza ($)",
+            min_value=0.0,
+            step=0.5,
+            value=21.23
+        )
 
         costo_unit_est = st.number_input(
             "Costo unitario estimado de producir 1 rol ($)",
