@@ -305,39 +305,36 @@ def boton_info(titulo, texto):
 def construir_link_whatsapp(
     telefono, folio, fecha, cliente, producto, cantidad, total, metodo_pago, estado
 ):
-    """Genera un enlace wa.me con el comprobante digital prellenado."""
-    nombre_cli = cliente.strip() if cliente and cliente.strip() else "cliente"
-    etiqueta_est = (
-        "✅ PAGADO" if estado == "ACTIVA"
-        else ("⏳ APARTADO / POR COBRAR" if estado == "APARTADO" else "🚫 CANCELADO")
-    )
-
-    lineas = [
-        "🥐 *¡QUÉ ROLLO!* — Comprobante Digital",
-        f"🧾 *Folio:* #{folio}",
-        f"📅 *Fecha:* {fecha}",
-        f"👤 *Cliente:* {nombre_cli}",
-        "────────────────────",
-        f"• *{cantidad}x {producto}*",
-        f"💰 *Total:* ${total:,.2f}",
-        f"💳 *Método:* {metodo_pago}",
-        f"📌 *Estado:* {etiqueta_est}",
-    ]
+    """Genera un enlace de WhatsApp con un saludo breve para acompañar el PDF."""
+    es_mostrador = not cliente or not cliente.strip() or cliente.strip().lower() == "mostrador"
+    saludo = "Hola!" if es_mostrador else f"Hola {cliente.strip()}!"
 
     if estado == "APARTADO" and metodo_pago == "Transferencia":
-        lineas.extend([
-            "────────────────────",
-            "🏦 *Datos para Transferencia:*",
-            f"• CLABE: `{TRANSFER_CLABE}`",
-            f"• Beneficiario: {TRANSFER_BENEFICIARIO}",
-            f"• Institución: {TRANSFER_BANCO}",
-            "Envíanos tu comprobante por aquí para confirmar tu pedido 🙌",
-        ])
-
-    lineas.extend([
-        "────────────────────",
-        "🧡 ¡Gracias por tu compra! @querollovhsa",
-    ])
+        lineas = [
+            f"{saludo} Gracias por tu pedido en *Que Rollo*.",
+            f"Te comparto por aqui tu comprobante en PDF (Folio #{folio}).",
+            "",
+            "*Datos para tu transferencia:*",
+            f"- CLABE: {TRANSFER_CLABE}",
+            f"- Beneficiario: {TRANSFER_BENEFICIARIO}",
+            f"- Institucion: {TRANSFER_BANCO}",
+            "",
+            "Quedamos al pendiente de tu comprobante. @querollovhsa",
+        ]
+    elif estado == "APARTADO":
+        lineas = [
+            f"{saludo} Gracias por apartar tu pedido en *Que Rollo*.",
+            f"Aqui te adjunto tu comprobante en PDF (Folio #{folio}).",
+            "",
+            "Nos vemos pronto para la entrega! @querollovhsa",
+        ]
+    else:
+        lineas = [
+            f"{saludo} Muchas gracias por tu compra en *Que Rollo*.",
+            f"Aqui te adjunto tu ticket en PDF (Folio #{folio}).",
+            "",
+            "Esperamos que disfrutes mucho tus roles! @querollovhsa",
+        ]
 
     mensaje = "\n".join(lineas)
     digitos = re.sub(r"\D", "", str(telefono or ""))
@@ -345,8 +342,8 @@ def construir_link_whatsapp(
         digitos = "52" + digitos
 
     if digitos:
-        return f"https://wa.me/{digitos}?text={quote(mensaje)}"
-    return f"https://wa.me/?text={quote(mensaje)}"
+        return f"https://api.whatsapp.com/send?phone={digitos}&text={quote(mensaje)}"
+    return f"https://api.whatsapp.com/send?text={quote(mensaje)}"
 
 
 inyectar_estilo_querollo()
