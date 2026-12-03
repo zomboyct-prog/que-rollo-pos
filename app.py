@@ -20,8 +20,16 @@ st.set_page_config(
 # ==========================================
 #          SISTEMA DE LOGIN
 # ==========================================
-PASS_EMPLEADO = "1234"
-PASS_ADMIN = "juan2026"
+def obtener_password(clave_secreto, valor_default):
+    try:
+        if clave_secreto in st.secrets:
+            return str(st.secrets[clave_secreto])
+    except Exception:
+        pass
+    return valor_default
+
+PASS_EMPLEADO = obtener_password("pass_empleado", "1234")
+PASS_ADMIN = obtener_password("pass_admin", "juan2026")
 
 if "role" not in st.session_state:
     st.session_state["role"] = None
@@ -110,7 +118,7 @@ def obtener_recursos():
         if os.path.exists("creds.json"):
             creds = ServiceAccountCredentials.from_json_keyfile_name("creds.json", scope)
         else:
-            creds_dict = json.loads(st.secrets["google_creds"])
+            creds_dict = json.loads(st.secrets["google_creds"], strict=False)
             creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
 
         client = gspread.authorize(creds)
@@ -201,6 +209,24 @@ def registrar_ledger(sheet_gas, producto, costo_total, cantidad, categoria):
 # ==========================================
 #   3. DISEÑO DEL TICKET PDF
 # ==========================================
+def texto_pdf_seguro(texto):
+    if texto is None:
+        return ""
+    reemplazos = {
+        "—": "-",
+        "–": "-",
+        "“": '"',
+        "”": '"',
+        "‘": "'",
+        "’": "'",
+        "…": "...",
+    }
+    s = str(texto)
+    for k, v in reemplazos.items():
+        s = s.replace(k, v)
+    return s.encode("latin-1", errors="ignore").decode("latin-1")
+
+
 class TicketRolesCanela(FPDF):
     def header(self):
         self.set_fill_color(*COLOR_CANELA)
@@ -216,12 +242,12 @@ class TicketRolesCanela(FPDF):
         self.set_text_color(*COLOR_BLANCO)
         self.set_font("helvetica", "B", 26)
         self.cell(
-            145, 14, "QUÉ ROLLO", border=0,
+            145, 14, texto_pdf_seguro("QUÉ ROLLO"), border=0,
             new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="L"
         )
         self.set_font("helvetica", "B", 10)
         self.cell(
-            145, 6, "ROLES DE CANELA & MÁS — HECHOS CON AMOR", border=0,
+            145, 6, texto_pdf_seguro("ROLES DE CANELA & MÁS - HECHOS CON AMOR"), border=0,
             new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="L"
         )
         self.ln(10)
@@ -241,23 +267,31 @@ def generar_pdf_ticket(
         pdf.set_y(120)
         pdf.cell(0, 0, "CANCELADO", align="C")
         pdf.set_xy(x_orig, y_orig)
+    elif estado == "APARTADO":
+        x_orig, y_orig = pdf.get_x(), pdf.get_y()
+        pdf.set_font("helvetica", "B", 42)
+        pdf.set_text_color(245, 225, 210)
+        pdf.set_y(120)
+        pdf.cell(0, 0, "APARTADO / POR COBRAR", align="C")
+        pdf.set_xy(x_orig, y_orig)
 
     pdf.set_font("helvetica", "B", 12)
     pdf.set_text_color(0, 0, 0)
     pdf.cell(100, 10, "FOLIO: ", border=0, new_x=XPos.RIGHT, new_y=YPos.TOP)
     pdf.set_text_color(*COLOR_CANELA)
-    pdf.cell(30, 10, f"#{folio}", border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(30, 10, texto_pdf_seguro(f"#{folio}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     pdf.set_text_color(0, 0, 0)
-    pdf.cell(0, 8, f"FECHA: {fecha}", border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.cell(0, 8, f"PERIODO: {semana}", border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(0, 8, texto_pdf_seguro(f"FECHA: {fecha}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(0, 8, texto_pdf_seguro(f"PERIODO: {semana}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(0, 8, texto_pdf_seguro(f"ESTADO: {estado}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     pdf.set_draw_color(*COLOR_ROSA)
     pdf.set_line_width(0.8)
     pdf.line(10, pdf.get_y() + 2, 200, pdf.get_y() + 2)
     pdf.ln(8)
 
-    nombre_cli = cliente.strip().upper() if cliente and cliente.strip() else "MOSTRADOR"
+    nombre_cli = texto_pdf_seguro(cliente.strip().upper() if cliente and cliente.strip() else "MOSTRADOR")
     pdf.set_font("helvetica", "B", 14)
     pdf.cell(0, 10, f"CLIENTE: {nombre_cli}", border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(5)
@@ -268,13 +302,13 @@ def generar_pdf_ticket(
     pdf.set_line_width(0.3)
     pdf.set_draw_color(200, 200, 200)
 
-    pdf.cell(100, 12, " DESCRIPCIÓN", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="L", fill=True)
+    pdf.cell(100, 12, texto_pdf_seguro(" DESCRIPCIÓN"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="L", fill=True)
     pdf.cell(30, 12, " CANT.", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
     pdf.cell(50, 12, " TOTAL", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
 
     pdf.set_text_color(0, 0, 0)
     pdf.set_font("helvetica", "", 11)
-    pdf.cell(100, 12, f" {cantidad}x {producto}", 1, new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.cell(100, 12, texto_pdf_seguro(f" {cantidad}x {producto}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP)
     pdf.cell(30, 12, f"{cantidad}", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C")
     pdf.set_text_color(*COLOR_CANELA)
     pdf.set_font("helvetica", "B", 11)
@@ -298,8 +332,8 @@ def generar_pdf_ticket(
 
     pdf.set_font("helvetica", "", 10)
     pdf.set_text_color(100, 100, 100)
-    pdf.cell(180, 6, f"MÉTODO DE PAGO: {metodo_pago.upper()}", 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R")
-    if metodo_pago == "Efectivo":
+    pdf.cell(180, 6, texto_pdf_seguro(f"MÉTODO DE PAGO: {metodo_pago.upper()}"), 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R")
+    if metodo_pago == "Efectivo" and estado != "APARTADO":
         pdf.cell(
             180, 6, f"PAGO CON: ${pago_con:,.2f}   |   CAMBIO: ${cambio:,.2f}",
             0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R"
@@ -308,7 +342,7 @@ def generar_pdf_ticket(
     pdf.ln(6)
     pdf.set_font("helvetica", "B", 11)
     pdf.set_text_color(*COLOR_ROSA)
-    pdf.cell(0, 8, "¡GRACIAS POR TU COMPRA!", 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+    pdf.cell(0, 8, texto_pdf_seguro("¡GRACIAS POR TU COMPRA!"), 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
 
     return bytes(pdf.output())
 
@@ -351,6 +385,11 @@ with tab_ventas:
             "Método de Pago",
             ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"]
         )
+        estado_pedido = st.selectbox(
+            "Estado del Pedido",
+            ["ACTIVA", "APARTADO"],
+            help="Usa APARTADO si apartan en la uni y aún no te pagan; luego puedes marcarlo como pagado."
+        )
         precio_unitario_input = st.number_input(
             "Precio por pieza ($)",
             min_value=0.0,
@@ -358,10 +397,8 @@ with tab_ventas:
             value=PRECIO_PIEZA_DEFAULT
         )
 
-    # Cálculo de total: si es Caja 6 Roles (Promo), cada unidad de cantidad equivale a 6 roles
     unidades_a_descontar = cantidad_input * 6 if producto_seleccionado == "Caja 6 Roles (Promo)" else cantidad_input
     if producto_seleccionado == "Caja 6 Roles (Promo)":
-        # Ej. $300 por caja de 6 roles ($50 c/u) o precio unitario * 6
         precio_caja = 300.0 if precio_unitario_input == PRECIO_PIEZA_DEFAULT else precio_unitario_input * 6
         total_venta = cantidad_input * precio_caja
     else:
@@ -369,13 +406,13 @@ with tab_ventas:
 
     precio_promedio = total_venta / unidades_a_descontar if unidades_a_descontar > 0 else 0.0
 
-    st.markdown(f"### Total a cobrar: **${total_venta:,.2f}**")
+    st.markdown(f"### Total del pedido: **${total_venta:,.2f}**")
     if producto_seleccionado == "Caja 6 Roles (Promo)":
         st.caption(f"Se descontarán **{unidades_a_descontar} piezas** del stock base ({cantidad_input} caja(s) x 6 roles).")
 
-    pago_con = total_venta
+    pago_con = total_venta if estado_pedido == "ACTIVA" else 0.0
     cambio = 0.0
-    if metodo_pago == "Efectivo":
+    if metodo_pago == "Efectivo" and estado_pedido == "ACTIVA":
         pago_con = st.number_input(
             "El cliente paga con ($):",
             min_value=float(total_venta),
@@ -384,10 +421,12 @@ with tab_ventas:
         )
         cambio = pago_con - total_venta
         st.success(f"💵 Cambio a entregar: **${cambio:,.2f}**")
+    elif estado_pedido == "APARTADO":
+        st.info("📌 Pedido marcado como **APARTADO** (se aparta del stock y queda pendiente de cobro).")
 
-    if st.button("REGISTRAR VENTA EN SISTEMA", type="primary", use_container_width=True):
+    if st.button("REGISTRAR PEDIDO / VENTA EN SISTEMA", type="primary", use_container_width=True):
         if unidades_a_descontar > stock_base:
-            st.error(f"❌ Venta bloqueada. Necesitas {unidades_a_descontar} piezas y solo tienes {stock_base} en existencia.")
+            st.error(f"❌ Operación bloqueada. Necesitas {unidades_a_descontar} piezas y solo tienes {stock_base} en existencia.")
         else:
             ahora = datetime.datetime.now()
             semana_txt = f"Semana {ahora.isocalendar()[1]}"
@@ -410,18 +449,18 @@ with tab_ventas:
                         nuevo_stock,
                         metodo_pago,
                         pago_con,
-                        "ACTIVA",
+                        estado_pedido,
                         producto_seleccionado,
                     ])
                     st.cache_data.clear()
-                    st.success(f"✅ Venta #{folio} registrada. Stock restante: {nuevo_stock} piezas.")
+                    st.success(f"✅ Registro #{folio} guardado como **{estado_pedido}**. Stock restante: {nuevo_stock} piezas.")
                 except Exception as e:
                     st.error(f"❌ Error escribiendo en Google Sheets: {e}")
 
             pdf_bytes = generar_pdf_ticket(
                 folio, semana_txt, fecha_completa, cliente_input,
                 unidades_a_descontar, total_venta, precio_promedio,
-                metodo_pago, pago_con, cambio, "ACTIVA", producto_seleccionado
+                metodo_pago, pago_con, cambio, estado_pedido, producto_seleccionado
             )
             st.download_button(
                 label="📥 DESCARGAR TICKET PDF",
@@ -430,9 +469,9 @@ with tab_ventas:
                 mime="application/pdf"
             )
 
-    # --- CANCELACIÓN DE ÚLTIMA VENTA ---
+    # --- GESTIÓN DE ÚLTIMO REGISTRO (COBRAR APARTADO / CANCELAR) ---
     st.divider()
-    st.subheader("⚠️ Cancelar Última Venta")
+    st.subheader("⚡ Gestionar Último Registro")
     todos_vals = obtener_ventas_historial()
     if sheet_v and len(todos_vals) > 1:
         ultima_fila_idx = len(todos_vals)
@@ -448,11 +487,24 @@ with tab_ventas:
                 f_cancel = ultima_fila[0]
                 c_cancel = ultima_fila[3]
                 cant_cancel = int(float(ultima_fila[4]))
+                tot_ultima = float(ultima_fila[5]) if ultima_fila[5] else 0.0
+
                 st.warning(
-                    f"Última venta: **Folio #{f_cancel}** | Cliente: {c_cancel} | "
-                    f"{cant_cancel} pza(s) ({producto_ultima}) | Total: ${float(ultima_fila[5]):,.2f}"
+                    f"Último registro: **Folio #{f_cancel}** | Estado: **{estado_ultima}** | "
+                    f"Cliente: {c_cancel} | {cant_cancel} pza(s) ({producto_ultima}) | Total: ${tot_ultima:,.2f}"
                 )
-                if st.button("🚫 CANCELAR ESTA VENTA"):
+
+                col_acc1, col_acc2 = st.columns(2)
+                if estado_ultima == "APARTADO":
+                    if col_acc1.button("✅ MARCAR APARTADO COMO PAGADO (ACTIVA)"):
+                        with st.spinner("Actualizando estado a PAGADO / ACTIVA..."):
+                            sheet_v.update_cell(ultima_fila_idx, 10, tot_ultima)
+                            sheet_v.update_cell(ultima_fila_idx, 11, "ACTIVA")
+                            st.cache_data.clear()
+                            st.success("✅ Apartado cobrado y marcado como ACTIVA.")
+                            st.rerun()
+
+                if col_acc2.button("🚫 CANCELAR ESTE REGISTRO"):
                     with st.spinner("Cancelando y devolviendo stock..."):
                         sheet_v.update_cell(ultima_fila_idx, 11, "CANCELADO")
                         ajustar_stock_hoja(
@@ -460,12 +512,12 @@ with tab_ventas:
                             unidad="pza", categoria="Producto Terminado"
                         )
                         st.cache_data.clear()
-                        st.success("✅ Venta cancelada y stock devuelto al inventario.")
+                        st.success("✅ Registro cancelado y stock devuelto al inventario.")
                         st.rerun()
             except Exception as e:
-                st.error(f"No se pudo procesar la cancelación: {e}")
+                st.error(f"No se pudo procesar la acción: {e}")
         else:
-            st.info("ℹ️ La última venta ya fue cancelada.")
+            st.info("ℹ️ El último registro ya fue cancelado.")
 
 # ==========================================
 #     PESTAÑA 2: INVENTARIO Y COCINA
@@ -496,7 +548,7 @@ with tab_cocina:
                         b_tot = float(b_tot) if b_tot else 0.0
                         b_prom = float(b_prom) if b_prom else 0.0
                         b_pago_con = float(b_pago_con) if b_pago_con else b_tot
-                        st.success(f"Encontrado: Cliente **{b_cli}** — Total: **${b_tot:,.2f}**")
+                        st.success(f"Encontrado: Cliente **{b_cli}** — Total: **${b_tot:,.2f}** ({b_estado})")
                         if b_estado == "CANCELADO":
                             st.error("⚠️ ESTA VENTA FUE CANCELADA.")
                         pdf_rec = generar_pdf_ticket(
@@ -750,7 +802,7 @@ with tab_cocina:
                 detalle_motivo = motivo_merma.strip() if motivo_merma.strip() else "Sin especificar"
                 registrar_ledger(
                     sheet_gas,
-                    f"{item_merma} — {detalle_motivo}",
+                    f"{item_merma} - {detalle_motivo}",
                     0.0,
                     cant_merma,
                     "Merma"
@@ -781,7 +833,7 @@ with tab_cocina:
     pdf_r.add_page()
     pdf_r.set_font("helvetica", "B", 16)
     pdf_r.cell(
-        0, 10, "REPORTE DE BODEGA E INVENTARIO - QUÉ ROLLO",
+        0, 10, texto_pdf_seguro("REPORTE DE BODEGA E INVENTARIO - QUÉ ROLLO"),
         new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C"
     )
     pdf_r.ln(8)
@@ -789,7 +841,7 @@ with tab_cocina:
     if not df_inv.empty and {"Producto", "Cantidad Actual", "Unidad", "Categoria"}.issubset(df_inv.columns):
         for _, r in df_inv.iterrows():
             pdf_r.cell(
-                0, 9, f"- {r['Producto']}: {r['Cantidad Actual']} {r['Unidad']} ({r['Categoria']})",
+                0, 9, texto_pdf_seguro(f"- {r['Producto']}: {r['Cantidad Actual']} {r['Unidad']} ({r['Categoria']})"),
                 new_x=XPos.LMARGIN, new_y=YPos.NEXT
             )
     st.download_button(
@@ -810,14 +862,22 @@ if st.session_state["role"] == "admin":
         df_g = obtener_df("Gastos")
 
         ingresos_totales = 0.0
+        monto_apartado = 0.0
         unidades_vendidas_total = 0.0
         ticket_promedio = 0.0
         df_v_activas = pd.DataFrame()
+        df_v_apartados = pd.DataFrame()
 
         if not df_v.empty and "Estado" in df_v.columns and "Total" in df_v.columns:
-            df_v_activas = df_v[df_v["Estado"] != "CANCELADO"].copy()
+            df_v_activas = df_v[df_v["Estado"] == "ACTIVA"].copy()
             df_v_activas["Total_num"] = pd.to_numeric(df_v_activas["Total"], errors="coerce").fillna(0.0)
             ingresos_totales = float(df_v_activas["Total_num"].sum())
+
+            df_v_apartados = df_v[df_v["Estado"] == "APARTADO"].copy()
+            if not df_v_apartados.empty:
+                df_v_apartados["Total_num"] = pd.to_numeric(df_v_apartados["Total"], errors="coerce").fillna(0.0)
+                monto_apartado = float(df_v_apartados["Total_num"].sum())
+
             if "Cantidad" in df_v_activas.columns:
                 df_v_activas["Cant_num"] = pd.to_numeric(df_v_activas["Cantidad"], errors="coerce").fillna(0.0)
                 unidades_vendidas_total = float(df_v_activas["Cant_num"].sum())
@@ -827,37 +887,70 @@ if st.session_state["role"] == "admin":
         # Solo salidas reales (Costo Total > 0) para ignorar movimientos operativos de $0
         df_g_reales = pd.DataFrame()
         gastos_totales = 0.0
-        if not df_g.empty and "Costo Total" in df_g.columns:
+        gastos_insumos_total = 0.0
+        unidades_insumos_total = 0.0
+        ingreso_perdido_merma = 0.0
+        piezas_mermadas = 0.0
+
+        if not df_g.empty:
             df_g_temp = df_g.copy()
-            df_g_temp["Costo_num"] = pd.to_numeric(df_g_temp["Costo Total"], errors="coerce").fillna(0.0)
-            df_g_reales = df_g_temp[df_g_temp["Costo_num"] > 0].copy()
-            gastos_totales = float(df_g_reales["Costo_num"].sum())
+            if "Costo Total" in df_g_temp.columns:
+                df_g_temp["Costo_num"] = pd.to_numeric(df_g_temp["Costo Total"], errors="coerce").fillna(0.0)
+                df_g_reales = df_g_temp[df_g_temp["Costo_num"] > 0].copy()
+                gastos_totales = float(df_g_reales["Costo_num"].sum())
+
+                if "Categoria" in df_g_reales.columns and "Cantidad" in df_g_reales.columns:
+                    df_ins = df_g_reales[df_g_reales["Categoria"] == "Insumos"].copy()
+                    df_ins["Cant_num"] = pd.to_numeric(df_ins["Cantidad"], errors="coerce").fillna(0.0)
+                    gastos_insumos_total = float(df_ins["Costo_num"].sum())
+                    unidades_insumos_total = float(df_ins["Cant_num"].sum())
+
+            if "Categoria" in df_g_temp.columns and "Producto" in df_g_temp.columns and "Cantidad" in df_g_temp.columns:
+                df_m = df_g_temp[
+                    (df_g_temp["Categoria"] == "Merma") &
+                    (df_g_temp["Producto"].astype(str).str.contains(PRODUCTO_BASE, case=False, na=False))
+                ].copy()
+                if not df_m.empty:
+                    df_m["Cant_num"] = pd.to_numeric(df_m["Cantidad"], errors="coerce").fillna(0.0)
+                    piezas_mermadas = float(df_m["Cant_num"].sum())
+                    ingreso_perdido_merma = piezas_mermadas * PRECIO_PIEZA_DEFAULT
 
         utilidad_bruta = ingresos_totales - gastos_totales
 
         # --- KPIs PRINCIPALES ---
         st.subheader("Indicadores Clave")
         k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Ingresos Totales", f"${ingresos_totales:,.2f}")
+        k1.metric("Ingresos Cobrados (ACTIVA)", f"${ingresos_totales:,.2f}")
         k2.metric("Salidas / Gastos Reales", f"${gastos_totales:,.2f}")
         k3.metric("Utilidad Bruta", f"${utilidad_bruta:,.2f}")
-        k4.metric("Ticket Promedio", f"${ticket_promedio:,.2f}")
+        k4.metric("Por Cobrar (APARTADO)", f"${monto_apartado:,.2f}")
+
+        if piezas_mermadas > 0:
+            st.caption(
+                f"📉 Merma de roles terminados: **{int(piezas_mermadas)} pza(s)** "
+                f"(equivalente a **${ingreso_perdido_merma:,.2f}** a ${PRECIO_PIEZA_DEFAULT:.0f} c/u)."
+            )
 
         # --- SIMULADOR DE RENTABILIDAD ---
         st.divider()
         st.subheader("🧮 Simulador de Rentabilidad por Costo Unitario")
+        costo_unit_sugerido = (
+            round(gastos_insumos_total / unidades_insumos_total, 2)
+            if (gastos_insumos_total > 0 and unidades_insumos_total > 0)
+            else 22.0
+        )
         costo_unit_est = st.number_input(
             "Costo unitario estimado de producir 1 rol ($)",
             min_value=0.0,
             step=1.0,
-            value=22.0
+            value=float(costo_unit_sugerido)
         )
         cogs_estimado = unidades_vendidas_total * costo_unit_est
         ganancia_neta_est = ingresos_totales - cogs_estimado
         margen_pct = (ganancia_neta_est / ingresos_totales * 100) if ingresos_totales > 0 else 0.0
 
         s1, s2, s3, s4 = st.columns(4)
-        s1.metric("Piezas Históricas Vendidas", f"{int(unidades_vendidas_total)}")
+        s1.metric("Piezas Cobradas Vendidas", f"{int(unidades_vendidas_total)}")
         s2.metric("Costo de Ventas (COGS)", f"${cogs_estimado:,.2f}")
         s3.metric("Ganancia Neta Estimada", f"${ganancia_neta_est:,.2f}")
         s4.metric("Margen Neto", f"{margen_pct:.1f}%")
