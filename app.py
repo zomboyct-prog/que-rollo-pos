@@ -6,8 +6,10 @@ import io
 import zipfile
 import json
 import os
+import re
 import base64
 import unicodedata
+from urllib.parse import quote
 from oauth2client.service_account import ServiceAccountCredentials
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
@@ -28,6 +30,11 @@ PRODUCTO_BASE = "Rol de Canela Base"
 RENDIMIENTO_LOTE = 12
 PRECIO_PIEZA_DEFAULT = 55.0
 
+# Datos para Transferencia
+TRANSFER_CLABE = "722969040850564557"
+TRANSFER_BENEFICIARIO = "Juan Angel Lopez de la Cruz"
+TRANSFER_BANCO = "Mercado Pago W"
+
 HEX_CREMA = "#F4E7D6"
 HEX_CANELA = "#EB6B2F"
 HEX_ROSA = "#E25A9C"
@@ -38,6 +45,10 @@ HEX_CAFE = "#2D1B14"
 COLOR_CANELA = (235, 107, 47)
 COLOR_CREMA = (244, 231, 214)
 COLOR_ROSA = (226, 90, 156)
+COLOR_ROSA_CLARO = (247, 199, 232)
+COLOR_LILA = (212, 181, 246)
+COLOR_MENTA = (202, 255, 191)
+COLOR_CORAL = (255, 173, 173)
 COLOR_CAFE_OSCURO = (45, 27, 20)
 COLOR_BLANCO = (255, 255, 255)
 
@@ -64,419 +75,7 @@ SABORES_MENU = [
 
 
 # ==========================================
-#      UTILIDADES VISUALES Y DE LOGO
-# ==========================================
-def encontrar_logo():
-    for nombre in ["logo.jpg", "logo.png", "logo.jpeg"]:
-        if os.path.exists(nombre):
-            return nombre
-    return None
-
-
-@st.cache_data
-def logo_base64():
-    ruta = encontrar_logo()
-    if not ruta:
-        return None
-    ext = ruta.split(".")[-1].lower()
-    mime = "image/png" if ext == "png" else "image/jpeg"
-    with open(ruta, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode("utf-8")
-    return f"data:{mime};base64,{b64}"
-
-
-def inyectar_estilo_querollo():
-    st.markdown(
-        f"""
-        <style>
-        /* Fondo general */
-        .stApp {{
-            background-color: {HEX_CREMA};
-            color: {HEX_CAFE};
-        }}
-
-        /* Barra lateral */
-        section[data-testid="stSidebar"] {{
-            background-color: {HEX_ROSA_CLARO};
-            border-right: 3px solid {HEX_CAFE};
-        }}
-
-        /* Títulos */
-        h1, h2, h3, h4 {{
-            color: {HEX_CAFE} !important;
-            font-weight: 800 !important;
-        }}
-
-        /* Tarjetas de métricas estilo neo-brutalista */
-        div[data-testid="stMetric"] {{
-            background-color: #FFFFFF;
-            border: 3px solid {HEX_CAFE};
-            border-radius: 14px;
-            padding: 14px 18px;
-            box-shadow: 5px 5px 0px {HEX_CAFE};
-        }}
-        div[data-testid="stMetricLabel"] {{
-            color: {HEX_CAFE};
-            font-weight: 700;
-        }}
-        div[data-testid="stMetricValue"] {{
-            color: {HEX_CANELA};
-            font-weight: 900;
-        }}
-
-        /* Botones principales */
-        button[kind="primary"] {{
-            background-color: {HEX_CANELA} !important;
-            color: #FFFFFF !important;
-            border: 3px solid {HEX_CAFE} !important;
-            border-radius: 12px !important;
-            box-shadow: 4px 4px 0px {HEX_CAFE} !important;
-            font-weight: 800 !important;
-            transition: transform 0.1s ease, box-shadow 0.1s ease !important;
-        }}
-        button[kind="primary"]:hover {{
-            background-color: {HEX_ROSA} !important;
-            transform: translate(-1px, -1px);
-            box-shadow: 5px 5px 0px {HEX_CAFE} !important;
-        }}
-
-        /* Botones secundarios y popovers */
-        button[kind="secondary"], div[data-testid="stPopover"] > button {{
-            background-color: #FFFFFF !important;
-            color: {HEX_CAFE} !important;
-            border: 2px solid {HEX_CAFE} !important;
-            border-radius: 10px !important;
-            box-shadow: 3px 3px 0px {HEX_CAFE} !important;
-            font-weight: 700 !important;
-        }}
-        button[kind="secondary"]:hover, div[data-testid="stPopover"] > button:hover {{
-            background-color: {HEX_LILA} !important;
-        }}
-
-        /* Pestañas (Tabs) */
-        button[data-baseweb="tab"] {{
-            background-color: #FFFFFF !important;
-            color: {HEX_CAFE} !important;
-            border: 2px solid {HEX_CAFE} !important;
-            border-radius: 10px 10px 0 0 !important;
-            margin-right: 6px !important;
-            padding: 8px 18px !important;
-            font-weight: 800 !important;
-        }}
-        button[data-baseweb="tab"][aria-selected="true"] {{
-            background-color: {HEX_CANELA} !important;
-            color: #FFFFFF !important;
-            box-shadow: 3px -2px 0px {HEX_CAFE} !important;
-        }}
-
-        /* Contenedores y formularios */
-        div[data-testid="stForm"] {{
-            background-color: #FFFFFF;
-            border: 3px solid {HEX_CAFE};
-            border-radius: 16px;
-            padding: 18px;
-            box-shadow: 6px 6px 0px {HEX_CAFE};
-        }}
-
-        /* Expanders */
-        details[data-testid="stExpander"] {{
-            background-color: #FFFFFF;
-            border: 2px solid {HEX_CAFE};
-            border-radius: 12px;
-            box-shadow: 4px 4px 0px {HEX_CAFE};
-        }}
-
-        /* Banner principal */
-        .qr-banner {{
-            display: flex;
-            align-items: center;
-            gap: 18px;
-            background: linear-gradient(90deg, {HEX_CANELA} 0%, {HEX_ROSA} 100%);
-            border: 3px solid {HEX_CAFE};
-            border-radius: 18px;
-            padding: 16px 22px;
-            box-shadow: 6px 6px 0px {HEX_CAFE};
-            margin-bottom: 18px;
-            color: #FFFFFF;
-        }}
-        .qr-banner img {{
-            width: 72px;
-            height: 72px;
-            object-fit: cover;
-            border-radius: 14px;
-            border: 3px solid {HEX_CAFE};
-            background: #FFFFFF;
-        }}
-        .qr-banner-title {{
-            font-size: 1.9rem;
-            font-weight: 900;
-            margin: 0;
-            line-height: 1.1;
-            color: #FFFFFF;
-        }}
-        .qr-banner-sub {{
-            font-size: 0.95rem;
-            font-weight: 600;
-            margin: 4px 0 0 0;
-            color: {HEX_CREMA};
-        }}
-
-        /* Tarjeta de cobro destacada */
-        .qr-total-card {{
-            border: 3px solid {HEX_CAFE};
-            border-radius: 16px;
-            padding: 18px 20px;
-            box-shadow: 6px 6px 0px {HEX_CAFE};
-            text-align: center;
-            margin: 10px 0 14px 0;
-        }}
-        .qr-cambio-card {{
-            background-color: #D4F8E8;
-            border: 3px solid {HEX_CAFE};
-            border-radius: 14px;
-            padding: 12px 16px;
-            box-shadow: 4px 4px 0px {HEX_CAFE};
-            text-align: center;
-            margin: 8px 0 12px 0;
-        }}
-        .qr-badge {{
-            display: inline-block;
-            padding: 5px 12px;
-            border: 2px solid {HEX_CAFE};
-            border-radius: 999px;
-            font-weight: 800;
-            font-size: 0.85rem;
-            box-shadow: 2px 2px 0px {HEX_CAFE};
-        }}
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_banner():
-    logo_uri = logo_base64()
-    img_html = f'<img src="{logo_uri}" alt="Qué Rollo Logo">' if logo_uri else ""
-    st.markdown(
-        f"""
-        <div class="qr-banner">
-            {img_html}
-            <div>
-                <p class="qr-banner-title">QUÉ ROLLO POS</p>
-                <p class="qr-banner-sub">Roles de Canela Artesanales • Punto de Venta, Bodega y Finanzas</p>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def boton_info(titulo, texto):
-    with st.popover("ℹ️"):
-        st.markdown(f"**{titulo}**")
-        st.write(texto)
-
-
-inyectar_estilo_querollo()
-
-# ==========================================
-#          SISTEMA DE LOGIN
-# ==========================================
-def obtener_password(clave_secreto, valor_default):
-    try:
-        if clave_secreto in st.secrets:
-            return str(st.secrets[clave_secreto])
-    except Exception:
-        pass
-    return valor_default
-
-
-PASS_EMPLEADO = obtener_password("pass_empleado", "1234")
-PASS_ADMIN = obtener_password("pass_admin", "juan2026")
-
-if "role" not in st.session_state:
-    st.session_state["role"] = None
-
-if st.session_state["role"] is None:
-    col1, col2, col3 = st.columns([1, 1.3, 1])
-    with col2:
-        logo_uri = logo_base64()
-        if logo_uri:
-            st.markdown(
-                f"""
-                <div style="text-align:center; margin-top:20px; margin-bottom:10px;">
-                    <img src="{logo_uri}" style="width:120px; height:120px; object-fit:cover;
-                         border-radius:20px; border:3px solid {HEX_CAFE}; box-shadow:5px 5px 0px {HEX_CAFE};">
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        st.markdown(
-            f"<h1 style='text-align: center; color: {HEX_CANELA} !important;'>🥐 Qué Rollo POS</h1>",
-            unsafe_allow_html=True,
-        )
-        st.markdown(
-            "<p style='text-align: center; font-weight:700;'>Inicia sesión para comenzar a cobrar</p>",
-            unsafe_allow_html=True,
-        )
-        with st.form("login_form"):
-            usuario = st.selectbox("Tipo de Usuario", ["Empleado", "Administrador"])
-            password = st.text_input("Contraseña", type="password")
-            submit = st.form_submit_button("Entrar al Sistema", type="primary", use_container_width=True)
-
-            if submit:
-                if usuario == "Empleado" and password == PASS_EMPLEADO:
-                    st.session_state["role"] = "empleado"
-                    st.rerun()
-                elif usuario == "Administrador" and password == PASS_ADMIN:
-                    st.session_state["role"] = "admin"
-                    st.rerun()
-                else:
-                    st.error("❌ Contraseña incorrecta")
-    st.stop()
-
-
-# ==========================================
-#   2. CONEXIÓN A GOOGLE SHEETS + CACHÉ
-# ==========================================
-@st.cache_resource(ttl=600)
-def obtener_recursos():
-    try:
-        scope = [
-            "https://spreadsheets.google.com/feeds",
-            "https://www.googleapis.com/auth/drive",
-        ]
-        if os.path.exists("creds.json"):
-            creds = ServiceAccountCredentials.from_json_keyfile_name("creds.json", scope)
-        else:
-            creds_dict = json.loads(st.secrets["google_creds"], strict=False)
-            creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
-
-        client = gspread.authorize(creds)
-        doc = client.open(NOMBRE_SHEET)
-
-        sheet_inv = doc.worksheet("Inventario")
-        sheet_v = doc.worksheet("Ventas")
-        sheet_gas = doc.worksheet("Gastos")
-        try:
-            sheet_deudas = doc.worksheet("Deudas")
-        except Exception:
-            sheet_deudas = None
-
-        return doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas
-    except Exception as e:
-        st.error(f"❌ Error de conexión a Google Sheets ({NOMBRE_SHEET}): {e}")
-        return None, None, None, None, None
-
-
-@st.cache_data(ttl=60)
-def obtener_stock_base():
-    _, sheet_inv, _, _, _ = obtener_recursos()
-    if sheet_inv:
-        try:
-            celda = sheet_inv.find(PRODUCTO_BASE)
-            val = sheet_inv.cell(celda.row, 2).value
-            return int(float(str(val).replace(",", "").strip())) if val is not None and str(val).strip() != "" else 0
-        except Exception:
-            return 0
-    return 0
-
-
-@st.cache_data(ttl=60)
-def obtener_ventas_historial():
-    _, _, sheet_v, _, _ = obtener_recursos()
-    if sheet_v:
-        try:
-            return sheet_v.get_all_values()
-        except Exception:
-            return []
-    return []
-
-
-@st.cache_data(ttl=60)
-def obtener_df(hoja):
-    _, sheet_inv, sheet_v, sheet_gas, sheet_deudas = obtener_recursos()
-    hojas_dict = {
-        "Inventario": sheet_inv,
-        "Ventas": sheet_v,
-        "Gastos": sheet_gas,
-        "Deudas": sheet_deudas,
-    }
-    sheet = hojas_dict.get(hoja)
-    if sheet:
-        try:
-            valores = sheet.get_all_values()
-            if not valores or len(valores) < 2:
-                return pd.DataFrame()
-            headers = [str(h).strip() for h in valores[0]]
-            filas = [f[:len(headers)] + [""] * max(0, len(headers) - len(f)) for f in valores[1:]]
-            df = pd.DataFrame(filas, columns=headers)
-            df = df.loc[:, [c != "" for c in df.columns]]
-            return df
-        except Exception:
-            return pd.DataFrame()
-    return pd.DataFrame()
-
-
-def normalizar_texto(texto):
-    s = str(texto).strip().lower()
-    s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
-    return s
-
-
-def buscar_columna(df, candidatos):
-    if df.empty:
-        return None
-    mapa = {normalizar_texto(col): col for col in df.columns}
-    for cand in candidatos:
-        nc = normalizar_texto(cand)
-        if nc in mapa:
-            return mapa[nc]
-    for cand in candidatos:
-        nc = normalizar_texto(cand)
-        for k, original in mapa.items():
-            if nc in k:
-                return original
-    return None
-
-
-def limpiar_numero_serie(serie):
-    limpia = (
-        serie.astype(str)
-        .str.replace("$", "", regex=False)
-        .str.replace(",", "", regex=False)
-        .str.strip()
-    )
-    return pd.to_numeric(limpia, errors="coerce").fillna(0.0)
-
-
-def ajustar_stock_hoja(sheet_inv, producto, delta, unidad="g", categoria="Insumos", permitir_negativo=False):
-    if not sheet_inv:
-        return 0.0
-    try:
-        celda = sheet_inv.find(producto)
-        actual_raw = sheet_inv.cell(celda.row, 2).value
-        actual = float(str(actual_raw).replace(",", "").strip()) if actual_raw is not None and str(actual_raw).strip() != "" else 0.0
-        nuevo = actual + float(delta)
-        if not permitir_negativo and nuevo < 0:
-            nuevo = 0.0
-        sheet_inv.update_cell(celda.row, 2, round(nuevo, 2))
-        return round(nuevo, 2)
-    except Exception:
-        inicial = float(delta) if permitir_negativo else max(0.0, float(delta))
-        sheet_inv.append_row([producto, round(inicial, 2), unidad, categoria])
-        return round(inicial, 2)
-
-
-def registrar_ledger(sheet_gas, producto, costo_total, cantidad, categoria):
-    if not sheet_gas:
-        return
-    fecha_hora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    sheet_gas.append_row([fecha_hora, producto, float(costo_total), float(cantidad), categoria])
-
-
-# ==========================================
-#   3. DISEÑO DEL TICKET PDF (BLINDADO)
+#   3. DISEÑO DEL TICKET PDF (JUVENIL NEO-BRUTALISTA)
 # ==========================================
 def texto_pdf_seguro(texto):
     if texto is None:
@@ -496,29 +95,79 @@ def texto_pdf_seguro(texto):
     return s.encode("latin-1", errors="ignore").decode("latin-1")
 
 
+def dibujar_tarjeta_neo(pdf, x, y, w, h, color_relleno, sombra=2.2, borde=0.8):
+    # Sombra sólida desplazada estilo neo-brutalista
+    pdf.set_fill_color(*COLOR_CAFE_OSCURO)
+    pdf.rect(x + sombra, y + sombra, w, h, "F")
+    # Tarjeta principal con borde café oscuro
+    pdf.set_fill_color(*color_relleno)
+    pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+    pdf.set_line_width(borde)
+    pdf.rect(x, y, w, h, "DF")
+
+
 class TicketRolesCanela(FPDF):
     def header(self):
-        self.set_fill_color(*COLOR_CANELA)
-        self.rect(0, 10, 210, 30, "F")
+        # Fondo completo crema de marca
+        self.set_fill_color(*COLOR_CREMA)
+        self.rect(0, 0, 210, 297, "F")
+
+        # Detalles decorativos juveniles (burbujas pastel en esquinas)
+        self.set_fill_color(*COLOR_ROSA_CLARO)
+        self.ellipse(-18, -18, 55, 55, "F")
+        self.set_fill_color(*COLOR_LILA)
+        self.ellipse(175, 255, 55, 55, "F")
+        self.set_fill_color(*COLOR_ROSA_CLARO)
+        self.ellipse(-12, 265, 42, 42, "F")
+
+        # Tarjeta de encabezado principal (Neo-brutalista)
+        dibujar_tarjeta_neo(self, 12, 12, 186, 38, COLOR_CANELA, sombra=2.5, borde=0.9)
+
+        # Franja inferior rosa dentro del encabezado
+        self.set_fill_color(*COLOR_ROSA)
+        self.set_draw_color(*COLOR_CAFE_OSCURO)
+        self.set_line_width(0.6)
+        self.rect(12, 43, 186, 7, "DF")
+
+        # Marco blanco con sombra para el logo
         ruta_logo = encontrar_logo()
         if ruta_logo:
+            dibujar_tarjeta_neo(self, 159, 15, 32, 32, COLOR_BLANCO, sombra=1.6, borde=0.7)
             try:
-                self.image(ruta_logo, x=160, y=12, w=38)
+                self.image(ruta_logo, x=161, y=17, w=28, h=28)
             except Exception:
                 pass
-        self.set_y(14)
+
+        # Título y subtítulo
+        self.set_xy(18, 16)
         self.set_text_color(*COLOR_BLANCO)
-        self.set_font("helvetica", "B", 26)
-        self.cell(
-            145, 14, texto_pdf_seguro("QUÉ ROLLO"), border=0,
-            new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="L"
-        )
+        self.set_font("helvetica", "B", 27)
+        self.cell(135, 13, texto_pdf_seguro("¡QUÉ ROLLO!"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="L")
+
+        self.set_xy(18, 30)
+        self.set_text_color(*COLOR_CREMA)
         self.set_font("helvetica", "B", 10)
-        self.cell(
-            145, 6, texto_pdf_seguro("ROLES DE CANELA & MÁS - HECHOS CON AMOR"), border=0,
-            new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="L"
-        )
-        self.ln(10)
+        self.cell(135, 6, texto_pdf_seguro("ROLES DE CANELA ARTESANALES & MÁS"), border=0, align="L")
+
+        self.set_xy(18, 43.8)
+        self.set_text_color(*COLOR_BLANCO)
+        self.set_font("helvetica", "B", 8.5)
+        self.cell(135, 5.5, texto_pdf_seguro("HECHOS CON AMOR TODOS LOS DÍAS  •  VILLAHERMOSA, TABASCO"), border=0, align="L")
+
+        self.set_y(58)
+
+    def footer(self):
+        self.set_y(-24)
+        self.set_draw_color(*COLOR_CAFE_OSCURO)
+        self.set_line_width(0.4)
+        self.line(14, self.get_y(), 196, self.get_y())
+        self.ln(3)
+        self.set_font("helvetica", "B", 9.5)
+        self.set_text_color(*COLOR_CAFE_OSCURO)
+        self.cell(0, 6, texto_pdf_seguro("IG: @querollovhsa   |   WhatsApp: 938 186 0411   |   ¡Gracias por tu compra!"), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        self.set_font("helvetica", "", 8)
+        self.set_text_color(110, 80, 65)
+        self.cell(0, 5, texto_pdf_seguro("Comprobante digital generado por Qué Rollo POS"), align="C")
 
 
 def generar_pdf_ticket(
@@ -526,91 +175,194 @@ def generar_pdf_ticket(
     metodo_pago, pago_con, cambio, estado, producto="Rol Clásico"
 ):
     pdf = TicketRolesCanela()
+    pdf.set_auto_page_break(auto=False)
     pdf.add_page()
 
+    # --- 1. ETIQUETA DE ESTADO + FOLIO ---
     if estado == "CANCELADO":
-        x_orig, y_orig = pdf.get_x(), pdf.get_y()
-        pdf.set_font("helvetica", "B", 50)
-        pdf.set_text_color(230, 230, 230)
-        pdf.set_y(120)
-        pdf.cell(0, 0, "CANCELADO", align="C")
-        pdf.set_xy(x_orig, y_orig)
+        color_badge = COLOR_CORAL
+        texto_badge = "ESTADO: CANCELADO"
     elif estado == "APARTADO":
-        x_orig, y_orig = pdf.get_x(), pdf.get_y()
-        pdf.set_font("helvetica", "B", 42)
-        pdf.set_text_color(245, 225, 210)
-        pdf.set_y(120)
-        pdf.cell(0, 0, "APARTADO / POR COBRAR", align="C")
-        pdf.set_xy(x_orig, y_orig)
+        color_badge = COLOR_LILA
+        texto_badge = "ESTADO: APARTADO / POR COBRAR"
+    else:
+        color_badge = COLOR_MENTA
+        texto_badge = "ESTADO: PAGADO"
 
-    pdf.set_font("helvetica", "B", 12)
-    pdf.set_text_color(0, 0, 0)
-    pdf.cell(100, 10, "FOLIO: ", border=0, new_x=XPos.RIGHT, new_y=YPos.TOP)
+    # Pastilla de Folio (izquierda)
+    dibujar_tarjeta_neo(pdf, 12, 58, 86, 13, COLOR_BLANCO, sombra=1.8, borde=0.7)
+    pdf.set_xy(16, 60.5)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(18, 8, "FOLIO:", border=0)
     pdf.set_text_color(*COLOR_CANELA)
-    pdf.cell(30, 10, texto_pdf_seguro(f"#{folio}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("helvetica", "B", 11)
+    pdf.cell(60, 8, texto_pdf_seguro(f"#{folio}"), border=0)
 
-    pdf.set_text_color(0, 0, 0)
-    pdf.cell(0, 8, texto_pdf_seguro(f"FECHA: {fecha}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.cell(0, 8, texto_pdf_seguro(f"PERIODO: {semana}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.cell(0, 8, texto_pdf_seguro(f"ESTADO: {estado}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    # Pastilla de Estado (derecha)
+    dibujar_tarjeta_neo(pdf, 104, 58, 94, 13, color_badge, sombra=1.8, borde=0.7)
+    pdf.set_xy(104, 60.5)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(94, 8, texto_pdf_seguro(texto_badge), border=0, align="C")
 
-    pdf.set_draw_color(*COLOR_ROSA)
-    pdf.set_line_width(0.8)
-    pdf.line(10, pdf.get_y() + 2, 200, pdf.get_y() + 2)
-    pdf.ln(8)
+    # --- 2. TARJETA DE DATOS DEL CLIENTE Y FECHA ---
+    dibujar_tarjeta_neo(pdf, 12, 78, 186, 30, COLOR_BLANCO, sombra=2.2, borde=0.8)
 
     nombre_cli = texto_pdf_seguro(cliente.strip().upper() if cliente and cliente.strip() else "MOSTRADOR")
+
+    pdf.set_xy(18, 82)
+    pdf.set_font("helvetica", "B", 8.5)
+    pdf.set_text_color(*COLOR_ROSA)
+    pdf.cell(100, 5, "CLIENTE", border=0)
+    pdf.set_xy(18, 87.5)
     pdf.set_font("helvetica", "B", 14)
-    pdf.cell(0, 10, f"CLIENTE: {nombre_cli}", border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(105, 8, nombre_cli[:32], border=0)
 
-    pdf.set_fill_color(*COLOR_CANELA)
+    pdf.set_xy(18, 97.5)
+    pdf.set_font("helvetica", "B", 9)
+    pdf.set_text_color(100, 75, 65)
+    pdf.cell(105, 6, texto_pdf_seguro(f"MÉTODO DE PAGO: {metodo_pago.upper()}"), border=0)
+
+    # Separador vertical interno
+    pdf.set_draw_color(*COLOR_CREMA)
+    pdf.set_line_width(0.6)
+    pdf.line(126, 82, 126, 104)
+
+    pdf.set_xy(131, 82)
+    pdf.set_font("helvetica", "B", 8.5)
+    pdf.set_text_color(*COLOR_ROSA)
+    pdf.cell(62, 5, "FECHA Y PERIODO", border=0)
+
+    pdf.set_xy(131, 88.5)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(62, 6, texto_pdf_seguro(f"{fecha}"), border=0)
+
+    pdf.set_xy(131, 96.5)
+    pdf.set_font("helvetica", "", 9.5)
+    pdf.set_text_color(100, 75, 65)
+    pdf.cell(62, 6, texto_pdf_seguro(f"{semana}"), border=0)
+
+    # --- 3. TABLA DEL PEDIDO (CON TARJETA Y SOMBRA) ---
+    dibujar_tarjeta_neo(pdf, 12, 116, 186, 36, COLOR_BLANCO, sombra=2.2, borde=0.8)
+
+    # Cabecera de tabla en rosa
+    pdf.set_fill_color(*COLOR_ROSA)
+    pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+    pdf.set_line_width(0.7)
+    pdf.rect(12, 116, 186, 12, "DF")
+
+    pdf.set_xy(12, 118)
     pdf.set_text_color(*COLOR_BLANCO)
-    pdf.set_font("helvetica", "B", 11)
-    pdf.set_line_width(0.3)
-    pdf.set_draw_color(200, 200, 200)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.cell(96, 8, texto_pdf_seguro("   PRODUCTO / SABOR"), border=0, align="L")
+    pdf.cell(24, 8, "CANT.", border=0, align="C")
+    pdf.cell(30, 8, "P. UNIT", border=0, align="C")
+    pdf.cell(36, 8, "SUBTOTAL", border=0, align="C")
 
-    pdf.cell(100, 12, texto_pdf_seguro(" DESCRIPCIÓN"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="L", fill=True)
-    pdf.cell(30, 12, " CANT.", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
-    pdf.cell(50, 12, " TOTAL", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
-
-    pdf.set_text_color(0, 0, 0)
-    pdf.set_font("helvetica", "", 11)
-    pdf.cell(100, 12, texto_pdf_seguro(f" {cantidad}x {producto}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP)
-    pdf.cell(30, 12, f"{cantidad}", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C")
-    pdf.set_text_color(*COLOR_CANELA)
-    pdf.set_font("helvetica", "B", 11)
-    pdf.cell(50, 12, f"$ {total:,.2f}", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
-    pdf.ln(5)
+    # Fila del pedido
+    pdf.set_xy(12, 134)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.set_font("helvetica", "B", 11.5)
+    pdf.cell(96, 10, texto_pdf_seguro(f"   {producto}"), border=0, align="L")
 
     pdf.set_font("helvetica", "B", 12)
-    pdf.set_text_color(0, 0, 0)
-    pdf.cell(145, 10, "PRECIO UNITARIO PROMEDIO:", 0, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R")
+    pdf.cell(24, 10, f"{cantidad}", border=0, align="C")
+
+    pdf.set_font("helvetica", "", 11)
+    pdf.cell(30, 10, f"$ {promedio:,.2f}", border=0, align="C")
+
     pdf.set_text_color(*COLOR_CANELA)
-    pdf.cell(35, 10, f"$ {promedio:,.2f}", 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+    pdf.set_font("helvetica", "B", 12.5)
+    pdf.cell(36, 10, f"$ {total:,.2f}", border=0, align="C")
 
-    pdf.set_text_color(*COLOR_BLANCO)
-    pdf.set_font("helvetica", "B", 16)
-    pdf.set_fill_color(*COLOR_CANELA)
-    pdf.cell(145, 15, "TOTAL NETO A COBRAR:", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
-    pdf.set_fill_color(*COLOR_ROSA)
-    pdf.set_text_color(*COLOR_BLANCO)
-    pdf.cell(35, 15, f"$ {total:,.2f}", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
-    pdf.ln(8)
+    # --- 4. SECCIÓN INFERIOR: NOTA / TRANSFERENCIA + TOTAL DESTACADO ---
+    y_bloque = 162
 
-    pdf.set_font("helvetica", "", 10)
-    pdf.set_text_color(100, 100, 100)
-    pdf.cell(180, 6, texto_pdf_seguro(f"MÉTODO DE PAGO: {metodo_pago.upper()}"), 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R")
-    if metodo_pago == "Efectivo" and estado != "APARTADO":
-        pdf.cell(
-            180, 6, f"PAGO CON: ${pago_con:,.2f}   |   CAMBIO: ${cambio:,.2f}",
-            0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R"
+    # Izquierda: Tarjeta juvenil con tip o datos bancarios si es apartado por transferencia
+    dibujar_tarjeta_neo(pdf, 12, y_bloque, 102, 54, COLOR_ROSA_CLARO, sombra=2.2, borde=0.8)
+    pdf.set_xy(17, y_bloque + 5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+
+    if estado == "APARTADO" and metodo_pago == "Transferencia":
+        pdf.set_font("helvetica", "B", 10.5)
+        pdf.cell(92, 6, texto_pdf_seguro("DATOS PARA TRANSFERIR:"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_x(17)
+        pdf.set_font("helvetica", "B", 9.5)
+        pdf.set_text_color(*COLOR_CANELA)
+        pdf.cell(92, 6, texto_pdf_seguro(f"CLABE: {TRANSFER_CLABE}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_x(17)
+        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        pdf.set_font("helvetica", "", 9)
+        pdf.multi_cell(
+            92, 5.5,
+            texto_pdf_seguro(
+                f"Beneficiario: {TRANSFER_BENEFICIARIO}\n"
+                f"Institución: {TRANSFER_BANCO}\n"
+                "Envíanos tu comprobante por WhatsApp para confirmar tu pedido."
+            ),
+            border=0,
+        )
+    else:
+        pdf.set_font("helvetica", "B", 11)
+        pdf.cell(92, 7, texto_pdf_seguro("¡TIP PARA DISFRUTARLO AL MÁXIMO!"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_x(17)
+        pdf.set_font("helvetica", "", 9.5)
+        pdf.multi_cell(
+            92, 6,
+            texto_pdf_seguro(
+                "Si guardas tu rol para más tarde, caliéntalo de 12 a 15 segundos en el microondas para que quede suavecito y esponjoso como recién salido del horno.\n\n"
+                "¡Gracias por apoyar este proyecto!"
+            ),
+            border=0,
         )
 
-    pdf.ln(6)
-    pdf.set_font("helvetica", "B", 11)
-    pdf.set_text_color(*COLOR_ROSA)
-    pdf.cell(0, 8, texto_pdf_seguro("¡GRACIAS POR TU COMPRA!"), 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+    # Derecha: Tarjeta gigante de TOTAL
+    color_tot = COLOR_CANELA if estado != "APARTADO" else COLOR_LILA
+    texto_tot_color = COLOR_BLANCO if estado != "APARTADO" else COLOR_CAFE_OSCURO
+
+    dibujar_tarjeta_neo(pdf, 120, y_bloque, 78, 54, color_tot, sombra=2.2, borde=0.8)
+    pdf.set_xy(120, y_bloque + 6)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(*texto_tot_color)
+    etiqueta_tot = "TOTAL PAGADO" if estado == "ACTIVA" else ("TOTAL POR COBRAR" if estado == "APARTADO" else "TOTAL ANULADO")
+    pdf.cell(78, 6, texto_pdf_seguro(etiqueta_tot), border=0, align="C")
+
+    pdf.set_xy(120, y_bloque + 14)
+    pdf.set_font("helvetica", "B", 24)
+    pdf.cell(78, 14, f"$ {total:,.2f}", border=0, align="C")
+
+    # Sub-recuadro blanco para detalle de efectivo / método
+    pdf.set_fill_color(*COLOR_BLANCO)
+    pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+    pdf.set_line_width(0.6)
+    pdf.rect(125, y_bloque + 33, 68, 16, "DF")
+
+    pdf.set_xy(125, y_bloque + 35)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    if metodo_pago == "Efectivo" and estado == "ACTIVA":
+        pdf.set_font("helvetica", "B", 8.5)
+        pdf.cell(68, 5.5, f"PAGO CON: $ {pago_con:,.2f}", border=0, align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_x(125)
+        pdf.set_text_color(30, 126, 52)
+        pdf.set_font("helvetica", "B", 9.5)
+        pdf.cell(68, 6, f"CAMBIO: $ {cambio:,.2f}", border=0, align="C")
+    else:
+        pdf.set_font("helvetica", "B", 8.5)
+        pdf.cell(68, 5.5, texto_pdf_seguro(f"MÉTODO: {metodo_pago.upper()}"), border=0, align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_x(125)
+        pdf.set_font("helvetica", "", 8.5)
+        pdf.cell(68, 6, texto_pdf_seguro(f"{cantidad} pieza(s) en total"), border=0, align="C")
+
+    # --- 5. SELLO VISUAL SI ES CANCELADO ---
+    if estado == "CANCELADO":
+        dibujar_tarjeta_neo(pdf, 45, 226, 120, 18, COLOR_CORAL, sombra=2.0, borde=0.9)
+        pdf.set_xy(45, 229)
+        pdf.set_font("helvetica", "B", 16)
+        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        pdf.cell(120, 12, texto_pdf_seguro("TICKET CANCELADO - SIN VALIDEZ"), border=0, align="C")
 
     return bytes(pdf.output())
 
@@ -622,7 +374,7 @@ doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas = obtener_recursos()
 stock_base_global = obtener_stock_base()
 
 with st.sidebar:
-    logo_uri_sb = logo_base64()
+    logo_uri_sb = imagen_base64(encontrar_logo())
     if logo_uri_sb:
         st.markdown(
             f"""
@@ -670,7 +422,8 @@ with tab_ventas:
             "¿Cómo funciona el Punto de Venta?",
             "• ACTIVA: Venta cobrada al momento (suma a tu caja).\n"
             "• APARTADO: Descuenta del stock pero queda 'Por Cobrar' hasta que recibas el pago.\n"
-            "• Caja 6 Roles: Descuenta 6 piezas automáticamente del stock base."
+            "• Transferencia: Muestra tu CLABE y tu QR en pantalla. Si aún no cae el depósito, el sistema lo guarda como APARTADO hasta que lo confirmes.\n"
+            "• WhatsApp: Si pones el número del cliente (o lo dejas vacío para elegirlo en tu app), te da un botón para enviarle su comprobante en 1 clic."
         )
 
     # Semáforo visual de stock
@@ -686,30 +439,42 @@ with tab_ventas:
         unsafe_allow_html=True,
     )
 
-    # Ticket recién generado (persiste tras rerun)
+    # Ticket recién generado (persiste tras rerun con botón de WhatsApp + PDF)
     if st.session_state.get("ultimo_ticket"):
         tk = st.session_state["ultimo_ticket"]
         st.success(tk["msg"])
-        c_dl1, c_dl2 = st.columns([2, 1])
-        c_dl1.download_button(
-            label=f"📥 DESCARGAR TICKET #{tk['folio']} (PDF)",
+        c_dl1, c_dl2, c_dl3 = st.columns([1.4, 1.4, 0.7])
+        c_dl1.link_button(
+            label="📲 ENVIAR TICKET POR WHATSAPP",
+            url=tk["wa_url"],
+            use_container_width=True,
+        )
+        c_dl2.download_button(
+            label=f"📥 DESCARGAR PDF #{tk['folio']}",
             data=tk["pdf"],
             file_name=f"ticket_{tk['folio']}.pdf",
             mime="application/pdf",
             type="primary",
             use_container_width=True,
         )
-        if c_dl2.button("✖️ Ocultar aviso", use_container_width=True):
+        if c_dl3.button("✖️ Cerrar", use_container_width=True):
             st.session_state.pop("ultimo_ticket", None)
             st.rerun()
 
     col_izq, col_der = st.columns([1.2, 1])
     with col_izq:
-        cliente_input = st.text_input(
+        c_cli, c_wa = st.columns(2)
+        cliente_input = c_cli.text_input(
             "👤 Nombre del Cliente",
-            placeholder="Ej. Andrea (Salón 4) o Mostrador",
+            placeholder="Ej. Andrea (Salón 4)",
             help="Si lo dejas vacío se guardará como Mostrador."
         )
+        whatsapp_input = c_wa.text_input(
+            "📲 WhatsApp del Cliente (Opcional)",
+            placeholder="10 dígitos (ej. 9931234567)",
+            help="Opcional. Si lo llenas, el botón de WhatsApp abrirá directo su chat con el ticket listo."
+        )
+
         producto_seleccionado = st.selectbox(
             "🥐 Sabor / Presentación",
             SABORES_MENU + ["Caja 6 Roles (Promo)"],
@@ -736,6 +501,52 @@ with tab_ventas:
             help="ACTIVA = ya pagado. APARTADO = reservado, pendiente de pago."
         )
 
+        # Panel visual de Transferencia con CLABE y QR
+        transferencia_confirmada = True
+        if metodo_pago == "Transferencia":
+            st.markdown(
+                f"""
+                <div class="qr-transfer-card">
+                    <div style="font-weight:900; font-size:1.05rem; color:{HEX_CANELA}; margin-bottom:6px;">
+                        🏦 Datos para Transferencia (Muestra al cliente)
+                    </div>
+                    <div style="font-size:0.92rem; line-height:1.5;">
+                        <b>Beneficiario:</b> {TRANSFER_BENEFICIARIO}<br>
+                        <b>Institución:</b> {TRANSFER_BANCO}<br>
+                        <b>CLABE (copiar abajo):</b>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.code(TRANSFER_CLABE, language=None)
+
+            ruta_qr = encontrar_qr()
+            if ruta_qr:
+                c_qr1, c_qr2 = st.columns([1, 1.3])
+                with c_qr1:
+                    st.image(ruta_qr, caption="Escanea para transferir", use_container_width=True)
+                with c_qr2:
+                    st.markdown(
+                        f"""
+                        <div style="background:{HEX_CREMA}; border:2px solid {HEX_CAFE}; border-radius:12px; padding:12px; font-size:0.88rem;">
+                            <b>📲 ¿Cómo confirmar el pago?</b><br><br>
+                            1. El cliente escanea el QR o copia la CLABE.<br>
+                            2. Cuando te muestre su comprobante o te llegue la notificación de <b>Mercado Pago W</b>, marca la casilla de abajo.<br>
+                            3. Si aún no cae, déjala sin marcar: se guardará como <b>APARTADO</b> y luego lo cobras en 1 clic.
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.warning("⚠️ Sube el archivo `qr.jpg` a la raíz de tu repositorio en GitHub para mostrar el código QR aquí.")
+
+            transferencia_confirmada = st.checkbox(
+                "✅ Ya verifiqué que cayó la transferencia / vi comprobante",
+                value=False,
+                help="Si no está marcada, el pedido se guardará como APARTADO (Por Cobrar) para proteger tu caja."
+            )
+
     unidades_a_descontar = cantidad_input * 6 if producto_seleccionado == "Caja 6 Roles (Promo)" else cantidad_input
     if producto_seleccionado == "Caja 6 Roles (Promo)":
         precio_caja = 300.0 if precio_unitario_input == PRECIO_PIEZA_DEFAULT else precio_unitario_input * 6
@@ -745,10 +556,16 @@ with tab_ventas:
 
     precio_promedio = total_venta / unidades_a_descontar if unidades_a_descontar > 0 else 0.0
 
+    # Estado real que se guardará en Google Sheets
+    if metodo_pago == "Transferencia" and not transferencia_confirmada:
+        estado_final_preview = "APARTADO"
+    else:
+        estado_final_preview = estado_pedido
+
     with col_der:
-        bg_total = HEX_CANELA if estado_pedido == "ACTIVA" else HEX_LILA
-        txt_total = "#FFFFFF" if estado_pedido == "ACTIVA" else HEX_CAFE
-        etiqueta_total = "TOTAL A COBRAR" if estado_pedido == "ACTIVA" else "TOTAL APARTADO (POR COBRAR)"
+        bg_total = HEX_CANELA if estado_final_preview == "ACTIVA" else HEX_LILA
+        txt_total = "#FFFFFF" if estado_final_preview == "ACTIVA" else HEX_CAFE
+        etiqueta_total = "TOTAL A COBRAR" if estado_final_preview == "ACTIVA" else "PENDIENTE DE PAGO (APARTADO)"
 
         st.markdown(
             f"""
@@ -763,10 +580,10 @@ with tab_ventas:
             unsafe_allow_html=True,
         )
 
-        pago_con = total_venta if estado_pedido == "ACTIVA" else 0.0
+        pago_con = total_venta if estado_final_preview == "ACTIVA" else 0.0
         cambio = 0.0
 
-        if metodo_pago == "Efectivo" and estado_pedido == "ACTIVA":
+        if metodo_pago == "Efectivo" and estado_final_preview == "ACTIVA":
             if "efectivo_rapido" not in st.session_state:
                 st.session_state["efectivo_rapido"] = float(total_venta)
 
@@ -798,10 +615,21 @@ with tab_ventas:
                 """,
                 unsafe_allow_html=True,
             )
-        elif estado_pedido == "APARTADO":
+        elif metodo_pago == "Transferencia" and not transferencia_confirmada:
+            st.info(
+                "⏳ **Transferencia sin confirmar:** Se guardará como **APARTADO** (descuenta stock y queda en Por Cobrar). "
+                "En cuanto te llegue el pago, presiona **Marcar como Pagado** abajo."
+            )
+        elif estado_final_preview == "APARTADO":
             st.info("📌 Se apartará del stock y aparecerá en **Por Cobrar** hasta que lo marques como pagado.")
 
-        if st.button("✅ REGISTRAR VENTA / PEDIDO", type="primary", use_container_width=True):
+        texto_btn_cobro = (
+            "✅ REGISTRAR VENTA PAGADA"
+            if estado_final_preview == "ACTIVA"
+            else "⏳ GUARDAR COMO APARTADO (POR COBRAR)"
+        )
+
+        if st.button(texto_btn_cobro, type="primary", use_container_width=True):
             if unidades_a_descontar > stock_base_global:
                 st.error(f"❌ Stock insuficiente: necesitas {unidades_a_descontar} pza(s) y solo tienes {stock_base_global}.")
             else:
@@ -810,6 +638,10 @@ with tab_ventas:
                 folio = ahora.strftime("%Y%m%d%H%M%S")
                 fecha_completa = ahora.strftime("%d/%m/%Y %H:%M:%S")
                 nuevo_stock = stock_base_global - unidades_a_descontar
+                estado_guardar = estado_final_preview
+                pago_guardar = total_venta if estado_guardar == "ACTIVA" else 0.0
+                if metodo_pago == "Efectivo" and estado_guardar == "ACTIVA":
+                    pago_guardar = pago_con
 
                 if sheet_v and sheet_inv:
                     try:
@@ -825,19 +657,25 @@ with tab_ventas:
                             round(precio_promedio, 2),
                             nuevo_stock,
                             metodo_pago,
-                            pago_con,
-                            estado_pedido,
+                            pago_guardar,
+                            estado_guardar,
                             producto_seleccionado,
                         ])
                         pdf_bytes = generar_pdf_ticket(
                             folio, semana_txt, fecha_completa, cliente_input,
                             unidades_a_descontar, total_venta, precio_promedio,
-                            metodo_pago, pago_con, cambio, estado_pedido, producto_seleccionado
+                            metodo_pago, pago_guardar, cambio, estado_guardar, producto_seleccionado
+                        )
+                        wa_url = construir_link_whatsapp(
+                            whatsapp_input, folio, fecha_completa, cliente_input,
+                            producto_seleccionado, unidades_a_descontar, total_venta,
+                            metodo_pago, estado_guardar
                         )
                         st.session_state["ultimo_ticket"] = {
                             "folio": folio,
                             "pdf": pdf_bytes,
-                            "msg": f"✅ Registro #{folio} guardado como **{estado_pedido}**. Stock restante: **{nuevo_stock} pzas**.",
+                            "wa_url": wa_url,
+                            "msg": f"✅ Registro #{folio} guardado como **{estado_guardar}**. Stock restante: **{nuevo_stock} pzas**.",
                         }
                         st.session_state["efectivo_rapido"] = float(PRECIO_PIEZA_DEFAULT)
                         st.cache_data.clear()
@@ -852,8 +690,8 @@ with tab_ventas:
     with g_h2:
         boton_info(
             "Gestión rápida del último pedido",
-            "Si te equivocaste al cobrar, aquí puedes cancelar la última venta y el sistema devuelve los roles al stock automáticamente. "
-            "Si fue un APARTADO, puedes marcarlo como PAGADO aquí mismo."
+            "Si registraste una transferencia sin confirmar (APARTADO) y ya te cayó el depósito, aquí la marcas como PAGADA en 1 clic. "
+            "Si te equivocaste, también puedes cancelar y el sistema devuelve los roles al stock."
         )
 
     todos_vals = obtener_ventas_historial()
@@ -872,16 +710,17 @@ with tab_ventas:
                 c_cancel = ultima_fila[3]
                 cant_cancel = int(float(str(ultima_fila[4]).replace(",", "")))
                 tot_ultima = float(str(ultima_fila[5]).replace("$", "").replace(",", "")) if ultima_fila[5] else 0.0
+                mp_ultima = ultima_fila[8] if ultima_fila[8] else "Efectivo"
 
                 st.warning(
                     f"Último registro: **Folio #{f_cancel}** | Estado: **{estado_ultima or 'ACTIVA'}** | "
-                    f"Cliente: **{c_cancel}** | {cant_cancel} pza(s) ({producto_ultima}) | Total: **${tot_ultima:,.2f}**"
+                    f"Cliente: **{c_cancel}** | {cant_cancel} pza(s) ({producto_ultima}) | {mp_ultima} | Total: **${tot_ultima:,.2f}**"
                 )
 
                 col_acc1, col_acc2 = st.columns(2)
                 if estado_ultima == "APARTADO":
-                    if col_acc1.button("✅ MARCAR COMO PAGADO (ACTIVA)", type="primary", use_container_width=True):
-                        with st.spinner("Actualizando a PAGADO..."):
+                    if col_acc1.button("✅ CONFIRMAR PAGO (MARCAR ACTIVA)", type="primary", use_container_width=True):
+                        with st.spinner("Confirmando pago..."):
                             sheet_v.update_cell(ultima_fila_idx, 10, tot_ultima)
                             sheet_v.update_cell(ultima_fila_idx, 11, "ACTIVA")
                             st.cache_data.clear()
@@ -944,11 +783,22 @@ with tab_cocina:
                             b_tot, b_prom, b_metodo, b_pago_con, b_pago_con - b_tot,
                             b_estado, b_prod
                         )
-                        st.download_button(
+                        wa_rec = construir_link_whatsapp(
+                            "", b_folio, b_fecha, b_cli, b_prod, int(float(b_cant)),
+                            b_tot, b_metodo, b_estado
+                        )
+                        r_c1, r_c2 = st.columns(2)
+                        r_c1.download_button(
                             "📥 DESCARGAR COPIA PDF",
                             data=pdf_rec,
                             file_name=f"ticket_{b_folio}_copia.pdf",
-                            mime="application/pdf"
+                            mime="application/pdf",
+                            use_container_width=True,
+                        )
+                        r_c2.link_button(
+                            "📲 REENVIAR POR WHATSAPP",
+                            url=wa_rec,
+                            use_container_width=True,
                         )
                     else:
                         st.error("No se encontró ese folio.")
@@ -1185,19 +1035,56 @@ with tab_cocina:
 
     # --- REPORTE PDF DE INVENTARIO ---
     st.divider()
-    pdf_r = FPDF()
+    pdf_r = TicketRolesCanela()
     pdf_r.add_page()
-    pdf_r.set_font("helvetica", "B", 16)
-    pdf_r.cell(0, 10, texto_pdf_seguro("REPORTE DE BODEGA E INVENTARIO - QUÉ ROLLO"), new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
-    pdf_r.ln(8)
-    pdf_r.set_font("helvetica", "", 12)
+    dibujar_tarjeta_neo(pdf_r, 12, 58, 186, 14, COLOR_LILA, sombra=1.8, borde=0.7)
+    pdf_r.set_xy(12, 61)
+    pdf_r.set_font("helvetica", "B", 13)
+    pdf_r.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf_r.cell(186, 8, texto_pdf_seguro(f"REPORTE DE BODEGA E INVENTARIO  •  {datetime.date.today().strftime('%d/%m/%Y')}"), align="C")
+
+    y_inv = 78
     col_uni_r = buscar_columna(df_inv, ["Unidad"])
     col_cat_r = buscar_columna(df_inv, ["Categoria"])
     if not df_inv.empty and col_prod_inv and col_cant_inv:
-        for _, r in df_inv.iterrows():
+        # Encabezado tabla inventario
+        pdf_r.set_fill_color(*COLOR_ROSA)
+        pdf_r.set_draw_color(*COLOR_CAFE_OSCURO)
+        pdf_r.set_line_width(0.7)
+        pdf_r.rect(12, y_inv, 186, 10, "DF")
+        pdf_r.set_xy(12, y_inv + 1.5)
+        pdf_r.set_text_color(*COLOR_BLANCO)
+        pdf_r.set_font("helvetica", "B", 9.5)
+        pdf_r.cell(86, 7, "   PRODUCTO", align="L")
+        pdf_r.cell(35, 7, "EXISTENCIA", align="C")
+        pdf_r.cell(25, 7, "UNIDAD", align="C")
+        pdf_r.cell(40, 7, "CATEGORIA", align="C")
+        y_inv += 10
+
+        for idx_r, (_, r) in enumerate(df_inv.iterrows()):
+            if y_inv > 258:
+                pdf_r.add_page()
+                y_inv = 60
+            fill_row = COLOR_BLANCO if idx_r % 2 == 0 else (252, 245, 237)
+            pdf_r.set_fill_color(*fill_row)
+            pdf_r.set_draw_color(*COLOR_CAFE_OSCURO)
+            pdf_r.set_line_width(0.3)
+            pdf_r.rect(12, y_inv, 186, 9, "DF")
+
             u_txt = r[col_uni_r] if col_uni_r else ""
             c_txt = r[col_cat_r] if col_cat_r else ""
-            pdf_r.cell(0, 9, texto_pdf_seguro(f"- {r[col_prod_inv]}: {r[col_cant_inv]} {u_txt} ({c_txt})"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf_r.set_xy(12, y_inv + 1)
+            pdf_r.set_text_color(*COLOR_CAFE_OSCURO)
+            pdf_r.set_font("helvetica", "B", 9)
+            pdf_r.cell(86, 7, texto_pdf_seguro(f"   {r[col_prod_inv]}"), align="L")
+            pdf_r.set_text_color(*COLOR_CANELA)
+            pdf_r.cell(35, 7, texto_pdf_seguro(f"{r[col_cant_inv]}"), align="C")
+            pdf_r.set_text_color(*COLOR_CAFE_OSCURO)
+            pdf_r.set_font("helvetica", "", 9)
+            pdf_r.cell(25, 7, texto_pdf_seguro(f"{u_txt}"), align="C")
+            pdf_r.cell(40, 7, texto_pdf_seguro(f"{c_txt}"), align="C")
+            y_inv += 9
+
     st.download_button(
         "📥 DESCARGAR REPORTE DE INVENTARIO (PDF)",
         data=bytes(pdf_r.output()),
@@ -1217,14 +1104,13 @@ if st.session_state["role"] == "admin":
             boton_info(
                 "Cómo se calculan tus Finanzas",
                 "• Ingresos Cobrados: Suma todas las ventas que NO están canceladas ni apartadas.\n"
-                "• Por Cobrar: Suma los pedidos con estado APARTADO (puedes cobrarlos desde la tabla inferior).\n"
+                "• Por Cobrar: Suma los pedidos con estado APARTADO o transferencias pendientes de confirmar (puedes cobrarlos desde la tabla inferior).\n"
                 "• Gastos Reales: Solo cuenta filas en 'Gastos' con Costo > $0 (ignora mermas y producción de $0)."
             )
 
         df_v = obtener_df("Ventas")
         df_g = obtener_df("Gastos")
 
-        # Detección flexible de columnas (evita el bug de $0 por acentos o mayúsculas)
         col_v_estado = buscar_columna(df_v, ["Estado"])
         col_v_total = buscar_columna(df_v, ["Total"])
         col_v_cant = buscar_columna(df_v, ["Cantidad", "Cant"])
@@ -1246,7 +1132,6 @@ if st.session_state["role"] == "admin":
         col_g_cant = buscar_columna(df_g, ["Cantidad"])
         col_g_fecha = buscar_columna(df_g, ["Fecha"])
 
-        # Filtro de periodo
         periodo = st.radio(
             "🗓️ Filtrar análisis por periodo:",
             ["Todo el historial", "Hoy", "Últimos 7 días", "Este mes"],
@@ -1259,7 +1144,6 @@ if st.session_state["role"] == "admin":
             if df.empty or not col_f or periodo == "Todo el historial":
                 return df
             fechas_dt = pd.to_datetime(df[col_f].astype(str).str.split(" ").str[0], dayfirst=True, errors="coerce")
-            # Segundo intento formato ISO YYYY-MM-DD si hubo NaT
             mask_nat = fechas_dt.isna()
             if mask_nat.any():
                 fechas_dt[mask_nat] = pd.to_datetime(df.loc[mask_nat, col_f].astype(str).str.split(" ").str[0], errors="coerce")
@@ -1303,8 +1187,6 @@ if st.session_state["role"] == "admin":
 
         df_g_reales = pd.DataFrame()
         gastos_totales = 0.0
-        gastos_insumos_total = 0.0
-        unidades_insumos_total = 0.0
         piezas_mermadas = 0.0
         ingreso_perdido_merma = 0.0
 
@@ -1313,13 +1195,6 @@ if st.session_state["role"] == "admin":
             df_g_work["Costo_num"] = limpiar_numero_serie(df_g_work[col_g_costo])
             df_g_reales = df_g_work[df_g_work["Costo_num"] > 0].copy()
             gastos_totales = float(df_g_reales["Costo_num"].sum())
-
-            if col_g_cat and col_g_cant:
-                cat_norm = df_g_reales[col_g_cat].apply(normalizar_texto)
-                df_ins = df_g_reales[cat_norm == "insumos"].copy()
-                df_ins["Cant_num"] = limpiar_numero_serie(df_ins[col_g_cant])
-                gastos_insumos_total = float(df_ins["Costo_num"].sum())
-                unidades_insumos_total = float(df_ins["Cant_num"].sum())
 
             if col_g_cat and col_g_prod and col_g_cant:
                 cat_all_norm = df_g_work[col_g_cat].apply(normalizar_texto)
@@ -1358,17 +1233,17 @@ if st.session_state["role"] == "admin":
         else:
             st.info("Aún no hay ventas cobradas en este periodo.")
 
-        # --- APARTADOS PENDIENTES DE COBRO ---
+        # --- APARTADOS / TRANSFERENCIAS PENDIENTES ---
         if not df_v_apartados.empty:
             st.divider()
-            st.markdown("#### 📌 Pedidos Apartados Pendientes de Cobro")
-            cols_mostrar = [c for c in [col_v_folio, col_v_fecha, col_v_cli, col_v_prod, col_v_cant, col_v_total] if c]
+            st.markdown("#### 📌 Pedidos Apartados / Transferencias Pendientes de Confirmar")
+            cols_mostrar = [c for c in [col_v_folio, col_v_fecha, col_v_cli, col_v_prod, col_v_cant, col_v_mp, col_v_total] if c]
             st.dataframe(df_v_apartados[cols_mostrar], use_container_width=True)
 
             if col_v_folio and sheet_v:
                 c_cob1, c_cob2 = st.columns([2, 1])
-                folio_a_cobrar = c_cob1.selectbox("Selecciona un folio apartado para marcar como PAGADO:", df_v_apartados[col_v_folio].tolist())
-                if c_cob2.button("✅ COBRAR APARTADO", type="primary", use_container_width=True):
+                folio_a_cobrar = c_cob1.selectbox("Selecciona un folio pendiente para confirmar su pago:", df_v_apartados[col_v_folio].tolist())
+                if c_cob2.button("✅ CONFIRMAR PAGO", type="primary", use_container_width=True):
                     todas_filas = obtener_ventas_historial()
                     for idx_f, fila_f in enumerate(todas_filas[1:], start=2):
                         if fila_f and str(fila_f[0]).strip() == str(folio_a_cobrar).strip():
@@ -1376,7 +1251,7 @@ if st.session_state["role"] == "admin":
                             sheet_v.update_cell(idx_f, 10, tot_f)
                             sheet_v.update_cell(idx_f, 11, "ACTIVA")
                             st.cache_data.clear()
-                            st.success(f"✅ Folio #{folio_a_cobrar} marcado como PAGADO.")
+                            st.success(f"✅ Folio #{folio_a_cobrar} confirmado como PAGADO.")
                             st.rerun()
 
         # --- SIMULADOR DE RENTABILIDAD ---
