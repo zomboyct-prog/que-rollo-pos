@@ -129,16 +129,27 @@ def inyectar_estilo_querollo():
             background-color: #FFFFFF;
             border: 3px solid {HEX_CAFE};
             border-radius: 14px;
-            padding: 14px 18px;
+            padding: 14px 16px;
             box-shadow: 5px 5px 0px {HEX_CAFE};
+            overflow: visible !important;
         }}
-        div[data-testid="stMetricLabel"] {{
+        div[data-testid="stMetricLabel"],
+        div[data-testid="stMetricLabel"] * {{
             color: {HEX_CAFE};
             font-weight: 700;
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
         }}
-        div[data-testid="stMetricValue"] {{
+        div[data-testid="stMetricValue"],
+        div[data-testid="stMetricValue"] * {{
             color: {HEX_CANELA};
             font-weight: 900;
+            font-size: clamp(1.35rem, 2vw, 1.95rem) !important;
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+            line-height: 1.2 !important;
         }}
 
         /* Botones principales */
@@ -834,6 +845,161 @@ def generar_pdf_ticket(
         pdf.set_font("helvetica", "B", 16)
         pdf.set_text_color(*COLOR_CAFE_OSCURO)
         pdf.cell(120, 12, texto_pdf_seguro("TICKET CANCELADO - SIN VALIDEZ"), border=0, align="C")
+
+    return bytes(pdf.output())
+
+
+def generar_pdf_reporte_finanzas(
+    periodo,
+    ingresos_totales,
+    gastos_totales,
+    utilidad_bruta,
+    monto_apartado,
+    ticket_promedio,
+    unidades_vendidas,
+    piezas_mermadas,
+    ingreso_perdido_merma,
+    df_caja_mp,
+    df_top_prod,
+    df_gastos_cat,
+):
+    """Genera un reporte financiero en PDF con estética neo-brutalista."""
+    pdf = TicketRolesCanela()
+    pdf.set_auto_page_break(auto=False)
+    pdf.add_page()
+
+    # Título del reporte
+    dibujar_tarjeta_neo(pdf, 12, 58, 186, 14, COLOR_LILA, sombra=1.8, borde=0.7)
+    pdf.set_xy(12, 61)
+    pdf.set_font("helvetica", "B", 12.5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    fecha_hoy_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    pdf.cell(
+        186, 8,
+        texto_pdf_seguro(f"REPORTE FINANCIERO  •  {periodo.upper()}  •  {fecha_hoy_str}"),
+        align="C"
+    )
+
+    # --- 1. TARJETAS DE KPIs (2 filas x 3 columnas) ---
+    kpis_fila_1 = [
+        ("INGRESOS COBRADOS", f"$ {ingresos_totales:,.2f}", COLOR_MENTA),
+        ("GASTOS REALES", f"$ {gastos_totales:,.2f}", COLOR_ROSA_CLARO),
+        ("UTILIDAD BRUTA", f"$ {utilidad_bruta:,.2f}", COLOR_BLANCO),
+    ]
+    kpis_fila_2 = [
+        ("POR COBRAR (APARTADOS)", f"$ {monto_apartado:,.2f}", COLOR_LILA),
+        ("TICKET PROMEDIO", f"$ {ticket_promedio:,.2f}", COLOR_BLANCO),
+        ("PIEZAS VENDIDAS", f"{int(unidades_vendidas)} pzas", COLOR_BLANCO),
+    ]
+
+    for fila_idx, grupo in enumerate([kpis_fila_1, kpis_fila_2]):
+        y_kpi = 78 + fila_idx * 25
+        for col_idx, (titulo_k, valor_k, bg_k) in enumerate(grupo):
+            x_kpi = 12 + col_idx * 63.5
+            dibujar_tarjeta_neo(pdf, x_kpi, y_kpi, 59, 20, bg_k, sombra=1.6, borde=0.7)
+            pdf.set_xy(x_kpi + 2, y_kpi + 3)
+            pdf.set_font("helvetica", "B", 7.5)
+            pdf.set_text_color(*COLOR_CAFE_OSCURO)
+            pdf.cell(55, 5, texto_pdf_seguro(titulo_k), align="C")
+            pdf.set_xy(x_kpi + 2, y_kpi + 9.5)
+            pdf.set_font("helvetica", "B", 13)
+            pdf.set_text_color(*COLOR_CANELA)
+            pdf.cell(55, 8, texto_pdf_seguro(valor_k), align="C")
+
+    y_cursor = 132
+
+    if piezas_mermadas > 0:
+        dibujar_tarjeta_neo(pdf, 12, y_cursor, 186, 11, COLOR_CORAL, sombra=1.4, borde=0.6)
+        pdf.set_xy(15, y_cursor + 2.5)
+        pdf.set_font("helvetica", "B", 9)
+        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        pdf.cell(
+            180, 6,
+            texto_pdf_seguro(
+                f"MERMA EN EL PERIODO: {int(piezas_mermadas)} rol(es) "
+                f"(Equivalente a $ {ingreso_perdido_merma:,.2f} a $ {PRECIO_PIEZA_DEFAULT} c/u)"
+            ),
+            align="C"
+        )
+        y_cursor += 16
+
+    def dibujar_tabla_resumen(titulo_sec, col_izq_txt, col_der_txt, filas_datos, y_inicio):
+        if y_inicio > 228:
+            pdf.add_page()
+            y_inicio = 60
+
+        pdf.set_xy(12, y_inicio)
+        pdf.set_font("helvetica", "B", 10.5)
+        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        pdf.cell(186, 6, texto_pdf_seguro(titulo_sec), align="L")
+        y_t = y_inicio + 7
+
+        pdf.set_fill_color(*COLOR_ROSA)
+        pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+        pdf.set_line_width(0.6)
+        pdf.rect(12, y_t, 186, 8.5, "DF")
+        pdf.set_xy(12, y_t + 1)
+        pdf.set_text_color(*COLOR_BLANCO)
+        pdf.set_font("helvetica", "B", 9)
+        pdf.cell(126, 6.5, texto_pdf_seguro(f"   {col_izq_txt}"), align="L")
+        pdf.cell(60, 6.5, texto_pdf_seguro(col_der_txt), align="C")
+        y_t += 8.5
+
+        if not filas_datos:
+            pdf.set_fill_color(*COLOR_BLANCO)
+            pdf.set_line_width(0.3)
+            pdf.rect(12, y_t, 186, 8, "DF")
+            pdf.set_xy(12, y_t + 1)
+            pdf.set_text_color(110, 80, 65)
+            pdf.set_font("helvetica", "", 8.5)
+            pdf.cell(186, 6, texto_pdf_seguro("Sin registros en este periodo"), align="C")
+            return y_t + 13
+
+        for idx_row, (etiqueta, valor) in enumerate(filas_datos):
+            if y_t > 258:
+                pdf.add_page()
+                y_t = 60
+            fill_row = COLOR_BLANCO if idx_row % 2 == 0 else (252, 245, 237)
+            pdf.set_fill_color(*fill_row)
+            pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+            pdf.set_line_width(0.3)
+            pdf.rect(12, y_t, 186, 8, "DF")
+            pdf.set_xy(12, y_t + 1)
+            pdf.set_text_color(*COLOR_CAFE_OSCURO)
+            pdf.set_font("helvetica", "B", 8.8)
+            pdf.cell(126, 6, texto_pdf_seguro(f"   {etiqueta}"), align="L")
+            pdf.set_text_color(*COLOR_CANELA)
+            pdf.cell(60, 6, texto_pdf_seguro(valor), align="C")
+            y_t += 8
+
+        return y_t + 7
+
+    # --- 2. DESGLOSE POR MÉTODO DE PAGO ---
+    filas_mp = [
+        (str(r.iloc[0]), f"$ {float(r.iloc[1]):,.2f}")
+        for _, r in df_caja_mp.iterrows()
+    ] if not df_caja_mp.empty else []
+    y_cursor = dibujar_tabla_resumen(
+        "1. DESGLOSE DE CAJA POR METODO DE PAGO", "METODO DE PAGO", "TOTAL COBRADO", filas_mp, y_cursor
+    )
+
+    # --- 3. TOP SABORES / PRODUCTOS ---
+    filas_prod = [
+        (str(r.iloc[0]), f"{int(float(r.iloc[1]))} pieza(s)")
+        for _, r in df_top_prod.iterrows()
+    ] if not df_top_prod.empty else []
+    y_cursor = dibujar_tabla_resumen(
+        "2. PRODUCTOS Y SABORES VENDIDOS", "PRODUCTO / SABOR", "UNIDADES", filas_prod, y_cursor
+    )
+
+    # --- 4. GASTOS POR CATEGORÍA ---
+    filas_gastos = [
+        (str(r.iloc[0]), f"$ {float(r.iloc[1]):,.2f}")
+        for _, r in df_gastos_cat.iterrows()
+    ] if not df_gastos_cat.empty else []
+    dibujar_tabla_resumen(
+        "3. GASTOS REALES POR CATEGORIA (COSTO > $0)", "CATEGORIA", "MONTO", filas_gastos, y_cursor
+    )
 
     return bytes(pdf.output())
 
@@ -1710,13 +1876,76 @@ if st.session_state["role"] == "admin":
 
         utilidad_bruta = ingresos_totales - gastos_totales
 
-        # --- KPIs PRINCIPALES ---
-        k1, k2, k3, k4, k5 = st.columns(5)
+        # Preparar tablas resumen reutilizables (pantalla y reporte PDF)
+        df_caja_mp_res = (
+            df_v_activas.groupby(col_v_mp, as_index=False)["Total_num"].sum()
+            if (not df_v_activas.empty and col_v_mp)
+            else pd.DataFrame()
+        )
+        df_top_prod_res = (
+            df_v_activas.groupby(col_v_prod, as_index=False)["Cant_num"].sum().sort_values("Cant_num", ascending=False)
+            if (not df_v_activas.empty and col_v_prod)
+            else pd.DataFrame()
+        )
+        df_gastos_cat_res = (
+            df_g_reales.groupby(col_g_cat, as_index=False)["Costo_num"].sum()
+            if (not df_g_reales.empty and col_g_cat)
+            else pd.DataFrame()
+        )
+
+        # --- KPIs PRINCIPALES (2 filas amplias para evitar recortes con "...") ---
+        k1, k2, k3 = st.columns(3)
         k1.metric("💰 Ingresos Cobrados", f"${ingresos_totales:,.2f}")
         k2.metric("💸 Gastos Reales", f"${gastos_totales:,.2f}")
         k3.metric("📈 Utilidad Bruta", f"${utilidad_bruta:,.2f}")
-        k4.metric("⏳ Por Cobrar", f"${monto_apartado:,.2f}")
+
+        st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+
+        k4, k5, k6 = st.columns(3)
+        k4.metric("⏳ Por Cobrar (Apartados)", f"${monto_apartado:,.2f}")
         k5.metric("🧾 Ticket Promedio", f"${ticket_promedio:,.2f}")
+        k6.metric("🥐 Piezas Vendidas", f"{int(unidades_vendidas_total)}")
+
+        # --- BOTONES DE DESCARGA DE REPORTE ---
+        st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+        pdf_finanzas_bytes = generar_pdf_reporte_finanzas(
+            periodo=periodo,
+            ingresos_totales=ingresos_totales,
+            gastos_totales=gastos_totales,
+            utilidad_bruta=utilidad_bruta,
+            monto_apartado=monto_apartado,
+            ticket_promedio=ticket_promedio,
+            unidades_vendidas=unidades_vendidas_total,
+            piezas_mermadas=piezas_mermadas,
+            ingreso_perdido_merma=ingreso_perdido_merma,
+            df_caja_mp=df_caja_mp_res,
+            df_top_prod=df_top_prod_res,
+            df_gastos_cat=df_gastos_cat_res,
+        )
+        slug_periodo = normalizar_texto(periodo).replace(" ", "_")
+        fecha_archivo = datetime.date.today().strftime("%Y%m%d")
+
+        b_rep1, b_rep2 = st.columns(2)
+        b_rep1.download_button(
+            label="📥 DESCARGAR REPORTE FINANCIERO (PDF)",
+            data=pdf_finanzas_bytes,
+            file_name=f"reporte_finanzas_{slug_periodo}_{fecha_archivo}.pdf",
+            mime="application/pdf",
+            type="primary",
+            use_container_width=True,
+        )
+        csv_ventas_bytes = (
+            df_v_filt.to_csv(index=False).encode("utf-8-sig")
+            if not df_v_filt.empty
+            else "Sin ventas en este periodo\n".encode("utf-8-sig")
+        )
+        b_rep2.download_button(
+            label="📊 EXPORTAR VENTAS DEL PERIODO (CSV)",
+            data=csv_ventas_bytes,
+            file_name=f"ventas_{slug_periodo}_{fecha_archivo}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
 
         if piezas_mermadas > 0:
             st.warning(
@@ -1727,10 +1956,9 @@ if st.session_state["role"] == "admin":
         # --- CORTE DE CAJA POR MÉTODO DE PAGO ---
         st.divider()
         st.markdown("#### 💵 Desglose de Caja (Efectivo vs Transferencia vs Tarjeta)")
-        if not df_v_activas.empty and col_v_mp:
-            caja_mp = df_v_activas.groupby(col_v_mp, as_index=False)["Total_num"].sum()
-            cols_mp = st.columns(len(caja_mp))
-            for idx, row in caja_mp.iterrows():
+        if not df_caja_mp_res.empty:
+            cols_mp = st.columns(len(df_caja_mp_res))
+            for idx, row in df_caja_mp_res.iterrows():
                 cols_mp[idx].metric(f"💳 {row[col_v_mp]}", f"${row['Total_num']:,.2f}")
         else:
             st.info("Aún no hay ventas cobradas en este periodo.")
@@ -1799,26 +2027,23 @@ if st.session_state["role"] == "admin":
 
         with g_col2:
             st.markdown("**Top Sabores / Productos (Unidades)**")
-            if not df_v_activas.empty and col_v_prod:
-                unid_prod = df_v_activas.groupby(col_v_prod, as_index=False)["Cant_num"].sum().sort_values("Cant_num", ascending=False)
-                st.bar_chart(data=unid_prod, x=col_v_prod, y="Cant_num", color=HEX_ROSA)
+            if not df_top_prod_res.empty:
+                st.bar_chart(data=df_top_prod_res, x=col_v_prod, y="Cant_num", color=HEX_ROSA)
             else:
                 st.info("Sin datos de sabores vendidos.")
 
         g_col3, g_col4 = st.columns(2)
         with g_col3:
             st.markdown("**Ingresos por Método de Pago ($)**")
-            if not df_v_activas.empty and col_v_mp:
-                caja_mp = df_v_activas.groupby(col_v_mp, as_index=False)["Total_num"].sum()
-                st.bar_chart(data=caja_mp, x=col_v_mp, y="Total_num", color=HEX_CANELA)
+            if not df_caja_mp_res.empty:
+                st.bar_chart(data=df_caja_mp_res, x=col_v_mp, y="Total_num", color=HEX_CANELA)
             else:
                 st.info("Sin datos de métodos de pago.")
 
         with g_col4:
             st.markdown("**Gastos por Categoría (Solo Costo > $0)**")
-            if not df_g_reales.empty and col_g_cat:
-                fuga_cat = df_g_reales.groupby(col_g_cat, as_index=False)["Costo_num"].sum()
-                st.bar_chart(data=fuga_cat, x=col_g_cat, y="Costo_num", color=HEX_CAFE)
+            if not df_gastos_cat_res.empty:
+                st.bar_chart(data=df_gastos_cat_res, x=col_g_cat, y="Costo_num", color=HEX_CAFE)
             else:
                 st.info("Sin gastos con costo mayor a $0 en este periodo.")
 
