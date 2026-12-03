@@ -75,6 +75,480 @@ SABORES_MENU = [
 
 
 # ==========================================
+#      UTILIDADES VISUALES, LOGO, QR Y WA
+# ==========================================
+def encontrar_logo():
+    for nombre in ["logo.jpg", "logo.png", "logo.jpeg"]:
+        if os.path.exists(nombre):
+            return nombre
+    return None
+
+
+def encontrar_qr():
+    for nombre in ["qr.jpg", "qr.png", "qr.jpeg"]:
+        if os.path.exists(nombre):
+            return nombre
+    return None
+
+
+@st.cache_data
+def imagen_base64(ruta):
+    if not ruta or not os.path.exists(ruta):
+        return None
+    ext = ruta.split(".")[-1].lower()
+    mime = "image/png" if ext == "png" else "image/jpeg"
+    with open(ruta, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("utf-8")
+    return f"data:{mime};base64,{b64}"
+
+
+def inyectar_estilo_querollo():
+    st.markdown(
+        f"""
+        <style>
+        /* Fondo general */
+        .stApp {{
+            background-color: {HEX_CREMA};
+            color: {HEX_CAFE};
+        }}
+
+        /* Barra lateral */
+        section[data-testid="stSidebar"] {{
+            background-color: {HEX_ROSA_CLARO};
+            border-right: 3px solid {HEX_CAFE};
+        }}
+
+        /* Títulos */
+        h1, h2, h3, h4 {{
+            color: {HEX_CAFE} !important;
+            font-weight: 800 !important;
+        }}
+
+        /* Tarjetas de métricas estilo neo-brutalista */
+        div[data-testid="stMetric"] {{
+            background-color: #FFFFFF;
+            border: 3px solid {HEX_CAFE};
+            border-radius: 14px;
+            padding: 14px 18px;
+            box-shadow: 5px 5px 0px {HEX_CAFE};
+        }}
+        div[data-testid="stMetricLabel"] {{
+            color: {HEX_CAFE};
+            font-weight: 700;
+        }}
+        div[data-testid="stMetricValue"] {{
+            color: {HEX_CANELA};
+            font-weight: 900;
+        }}
+
+        /* Botones principales */
+        button[kind="primary"] {{
+            background-color: {HEX_CANELA} !important;
+            color: #FFFFFF !important;
+            border: 3px solid {HEX_CAFE} !important;
+            border-radius: 12px !important;
+            box-shadow: 4px 4px 0px {HEX_CAFE} !important;
+            font-weight: 800 !important;
+            transition: transform 0.1s ease, box-shadow 0.1s ease !important;
+        }}
+        button[kind="primary"]:hover {{
+            background-color: {HEX_ROSA} !important;
+            transform: translate(-1px, -1px);
+            box-shadow: 5px 5px 0px {HEX_CAFE} !important;
+        }}
+
+        /* Botones secundarios, link_button y popovers */
+        button[kind="secondary"], div[data-testid="stPopover"] > button, a[data-testid="stBaseLinkButton-secondary"] {{
+            background-color: #FFFFFF !important;
+            color: {HEX_CAFE} !important;
+            border: 2px solid {HEX_CAFE} !important;
+            border-radius: 10px !important;
+            box-shadow: 3px 3px 0px {HEX_CAFE} !important;
+            font-weight: 700 !important;
+        }}
+        button[kind="secondary"]:hover, div[data-testid="stPopover"] > button:hover, a[data-testid="stBaseLinkButton-secondary"]:hover {{
+            background-color: {HEX_LILA} !important;
+        }}
+
+        /* Pestañas (Tabs) */
+        button[data-baseweb="tab"] {{
+            background-color: #FFFFFF !important;
+            color: {HEX_CAFE} !important;
+            border: 2px solid {HEX_CAFE} !important;
+            border-radius: 10px 10px 0 0 !important;
+            margin-right: 6px !important;
+            padding: 8px 18px !important;
+            font-weight: 800 !important;
+        }}
+        button[data-baseweb="tab"][aria-selected="true"] {{
+            background-color: {HEX_CANELA} !important;
+            color: #FFFFFF !important;
+            box-shadow: 3px -2px 0px {HEX_CAFE} !important;
+        }}
+
+        /* Contenedores y formularios */
+        div[data-testid="stForm"] {{
+            background-color: #FFFFFF;
+            border: 3px solid {HEX_CAFE};
+            border-radius: 16px;
+            padding: 18px;
+            box-shadow: 6px 6px 0px {HEX_CAFE};
+        }}
+
+        /* Expanders */
+        details[data-testid="stExpander"] {{
+            background-color: #FFFFFF;
+            border: 2px solid {HEX_CAFE};
+            border-radius: 12px;
+            box-shadow: 4px 4px 0px {HEX_CAFE};
+        }}
+
+        /* Banner principal */
+        .qr-banner {{
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            background: linear-gradient(90deg, {HEX_CANELA} 0%, {HEX_ROSA} 100%);
+            border: 3px solid {HEX_CAFE};
+            border-radius: 18px;
+            padding: 16px 22px;
+            box-shadow: 6px 6px 0px {HEX_CAFE};
+            margin-bottom: 18px;
+            color: #FFFFFF;
+        }}
+        .qr-banner img {{
+            width: 72px;
+            height: 72px;
+            object-fit: cover;
+            border-radius: 14px;
+            border: 3px solid {HEX_CAFE};
+            background: #FFFFFF;
+        }}
+        .qr-banner-title {{
+            font-size: 1.9rem;
+            font-weight: 900;
+            margin: 0;
+            line-height: 1.1;
+            color: #FFFFFF;
+        }}
+        .qr-banner-sub {{
+            font-size: 0.95rem;
+            font-weight: 600;
+            margin: 4px 0 0 0;
+            color: {HEX_CREMA};
+        }}
+
+        /* Tarjeta de cobro destacada */
+        .qr-total-card {{
+            border: 3px solid {HEX_CAFE};
+            border-radius: 16px;
+            padding: 18px 20px;
+            box-shadow: 6px 6px 0px {HEX_CAFE};
+            text-align: center;
+            margin: 10px 0 14px 0;
+        }}
+        .qr-cambio-card {{
+            background-color: #D4F8E8;
+            border: 3px solid {HEX_CAFE};
+            border-radius: 14px;
+            padding: 12px 16px;
+            box-shadow: 4px 4px 0px {HEX_CAFE};
+            text-align: center;
+            margin: 8px 0 12px 0;
+        }}
+        .qr-transfer-card {{
+            background-color: #FFFFFF;
+            border: 3px solid {HEX_CAFE};
+            border-radius: 14px;
+            padding: 14px 16px;
+            box-shadow: 4px 4px 0px {HEX_CAFE};
+            margin: 10px 0 8px 0;
+        }}
+        .qr-badge {{
+            display: inline-block;
+            padding: 5px 12px;
+            border: 2px solid {HEX_CAFE};
+            border-radius: 999px;
+            font-weight: 800;
+            font-size: 0.85rem;
+            box-shadow: 2px 2px 0px {HEX_CAFE};
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_banner():
+    logo_uri = imagen_base64(encontrar_logo())
+    img_html = f'<img src="{logo_uri}" alt="Qué Rollo Logo">' if logo_uri else ""
+    st.markdown(
+        f"""
+        <div class="qr-banner">
+            {img_html}
+            <div>
+                <p class="qr-banner-title">QUÉ ROLLO POS</p>
+                <p class="qr-banner-sub">Roles de Canela Artesanales • Punto de Venta, Bodega y Finanzas</p>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def boton_info(titulo, texto):
+    with st.popover("ℹ️"):
+        st.markdown(f"**{titulo}**")
+        st.write(texto)
+
+
+def construir_link_whatsapp(
+    telefono, folio, fecha, cliente, producto, cantidad, total, metodo_pago, estado
+):
+    """Genera un enlace wa.me con el comprobante digital prellenado."""
+    nombre_cli = cliente.strip() if cliente and cliente.strip() else "cliente"
+    etiqueta_est = (
+        "✅ PAGADO" if estado == "ACTIVA"
+        else ("⏳ APARTADO / POR COBRAR" if estado == "APARTADO" else "🚫 CANCELADO")
+    )
+
+    lineas = [
+        "🥐 *¡QUÉ ROLLO!* — Comprobante Digital",
+        f"🧾 *Folio:* #{folio}",
+        f"📅 *Fecha:* {fecha}",
+        f"👤 *Cliente:* {nombre_cli}",
+        "────────────────────",
+        f"• *{cantidad}x {producto}*",
+        f"💰 *Total:* ${total:,.2f}",
+        f"💳 *Método:* {metodo_pago}",
+        f"📌 *Estado:* {etiqueta_est}",
+    ]
+
+    if estado == "APARTADO" and metodo_pago == "Transferencia":
+        lineas.extend([
+            "────────────────────",
+            "🏦 *Datos para Transferencia:*",
+            f"• CLABE: `{TRANSFER_CLABE}`",
+            f"• Beneficiario: {TRANSFER_BENEFICIARIO}",
+            f"• Institución: {TRANSFER_BANCO}",
+            "Envíanos tu comprobante por aquí para confirmar tu pedido 🙌",
+        ])
+
+    lineas.extend([
+        "────────────────────",
+        "🧡 ¡Gracias por tu compra! @querollovhsa",
+    ])
+
+    mensaje = "\n".join(lineas)
+    digitos = re.sub(r"\D", "", str(telefono or ""))
+    if len(digitos) == 10:
+        digitos = "52" + digitos
+
+    if digitos:
+        return f"https://wa.me/{digitos}?text={quote(mensaje)}"
+    return f"https://wa.me/?text={quote(mensaje)}"
+
+
+inyectar_estilo_querollo()
+
+
+# ==========================================
+#          SISTEMA DE LOGIN
+# ==========================================
+def obtener_password(clave_secreto, valor_default):
+    try:
+        if clave_secreto in st.secrets:
+            return str(st.secrets[clave_secreto])
+    except Exception:
+        pass
+    return valor_default
+
+
+PASS_EMPLEADO = obtener_password("pass_empleado", "1234")
+PASS_ADMIN = obtener_password("pass_admin", "juan2026")
+
+if "role" not in st.session_state:
+    st.session_state["role"] = None
+
+if st.session_state["role"] is None:
+    col1, col2, col3 = st.columns([1, 1.3, 1])
+    with col2:
+        logo_uri = imagen_base64(encontrar_logo())
+        if logo_uri:
+            st.markdown(
+                f"""
+                <div style="text-align:center; margin-top:20px; margin-bottom:10px;">
+                    <img src="{logo_uri}" style="width:120px; height:120px; object-fit:cover;
+                         border-radius:20px; border:3px solid {HEX_CAFE}; box-shadow:5px 5px 0px {HEX_CAFE};">
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        st.markdown(
+            f"<h1 style='text-align: center; color: {HEX_CANELA} !important;'>🥐 Qué Rollo POS</h1>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            "<p style='text-align: center; font-weight:700;'>Inicia sesión para comenzar a cobrar</p>",
+            unsafe_allow_html=True,
+        )
+        with st.form("login_form"):
+            usuario = st.selectbox("Tipo de Usuario", ["Empleado", "Administrador"])
+            password = st.text_input("Contraseña", type="password")
+            submit = st.form_submit_button("Entrar al Sistema", type="primary", use_container_width=True)
+
+            if submit:
+                if usuario == "Empleado" and password == PASS_EMPLEADO:
+                    st.session_state["role"] = "empleado"
+                    st.rerun()
+                elif usuario == "Administrador" and password == PASS_ADMIN:
+                    st.session_state["role"] = "admin"
+                    st.rerun()
+                else:
+                    st.error("❌ Contraseña incorrecta")
+    st.stop()
+
+
+# ==========================================
+#   2. CONEXIÓN A GOOGLE SHEETS + CACHÉ
+# ==========================================
+@st.cache_resource(ttl=600)
+def obtener_recursos():
+    try:
+        scope = [
+            "https://spreadsheets.google.com/feeds",
+            "https://www.googleapis.com/auth/drive",
+        ]
+        if os.path.exists("creds.json"):
+            creds = ServiceAccountCredentials.from_json_keyfile_name("creds.json", scope)
+        else:
+            creds_dict = json.loads(st.secrets["google_creds"], strict=False)
+            creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
+
+        client = gspread.authorize(creds)
+        doc = client.open(NOMBRE_SHEET)
+
+        sheet_inv = doc.worksheet("Inventario")
+        sheet_v = doc.worksheet("Ventas")
+        sheet_gas = doc.worksheet("Gastos")
+        try:
+            sheet_deudas = doc.worksheet("Deudas")
+        except Exception:
+            sheet_deudas = None
+
+        return doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas
+    except Exception as e:
+        st.error(f"❌ Error de conexión a Google Sheets ({NOMBRE_SHEET}): {e}")
+        return None, None, None, None, None
+
+
+@st.cache_data(ttl=60)
+def obtener_stock_base():
+    _, sheet_inv, _, _, _ = obtener_recursos()
+    if sheet_inv:
+        try:
+            celda = sheet_inv.find(PRODUCTO_BASE)
+            val = sheet_inv.cell(celda.row, 2).value
+            return int(float(str(val).replace(",", "").strip())) if val is not None and str(val).strip() != "" else 0
+        except Exception:
+            return 0
+    return 0
+
+
+@st.cache_data(ttl=60)
+def obtener_ventas_historial():
+    _, _, sheet_v, _, _ = obtener_recursos()
+    if sheet_v:
+        try:
+            return sheet_v.get_all_values()
+        except Exception:
+            return []
+    return []
+
+
+@st.cache_data(ttl=60)
+def obtener_df(hoja):
+    _, sheet_inv, sheet_v, sheet_gas, sheet_deudas = obtener_recursos()
+    hojas_dict = {
+        "Inventario": sheet_inv,
+        "Ventas": sheet_v,
+        "Gastos": sheet_gas,
+        "Deudas": sheet_deudas,
+    }
+    sheet = hojas_dict.get(hoja)
+    if sheet:
+        try:
+            valores = sheet.get_all_values()
+            if not valores or len(valores) < 2:
+                return pd.DataFrame()
+            headers = [str(h).strip() for h in valores[0]]
+            filas = [f[:len(headers)] + [""] * max(0, len(headers) - len(f)) for f in valores[1:]]
+            df = pd.DataFrame(filas, columns=headers)
+            df = df.loc[:, [c != "" for c in df.columns]]
+            return df
+        except Exception:
+            return pd.DataFrame()
+    return pd.DataFrame()
+
+
+def normalizar_texto(texto):
+    s = str(texto).strip().lower()
+    s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+    return s
+
+
+def buscar_columna(df, candidatos):
+    if df.empty:
+        return None
+    mapa = {normalizar_texto(col): col for col in df.columns}
+    for cand in candidatos:
+        nc = normalizar_texto(cand)
+        if nc in mapa:
+            return mapa[nc]
+    for cand in candidatos:
+        nc = normalizar_texto(cand)
+        for k, original in mapa.items():
+            if nc in k:
+                return original
+    return None
+
+
+def limpiar_numero_serie(serie):
+    limpia = (
+        serie.astype(str)
+        .str.replace("$", "", regex=False)
+        .str.replace(",", "", regex=False)
+        .str.strip()
+    )
+    return pd.to_numeric(limpia, errors="coerce").fillna(0.0)
+
+
+def ajustar_stock_hoja(sheet_inv, producto, delta, unidad="g", categoria="Insumos", permitir_negativo=False):
+    if not sheet_inv:
+        return 0.0
+    try:
+        celda = sheet_inv.find(producto)
+        actual_raw = sheet_inv.cell(celda.row, 2).value
+        actual = float(str(actual_raw).replace(",", "").strip()) if actual_raw is not None and str(actual_raw).strip() != "" else 0.0
+        nuevo = actual + float(delta)
+        if not permitir_negativo and nuevo < 0:
+            nuevo = 0.0
+        sheet_inv.update_cell(celda.row, 2, round(nuevo, 2))
+        return round(nuevo, 2)
+    except Exception:
+        inicial = float(delta) if permitir_negativo else max(0.0, float(delta))
+        sheet_inv.append_row([producto, round(inicial, 2), unidad, categoria])
+        return round(inicial, 2)
+
+
+def registrar_ledger(sheet_gas, producto, costo_total, cantidad, categoria):
+    if not sheet_gas:
+        return
+    fecha_hora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    sheet_gas.append_row([fecha_hora, producto, float(costo_total), float(cantidad), categoria])
+
+
+# ==========================================
 #   3. DISEÑO DEL TICKET PDF (JUVENIL NEO-BRUTALISTA)
 # ==========================================
 def texto_pdf_seguro(texto):
