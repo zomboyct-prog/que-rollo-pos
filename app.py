@@ -69,8 +69,8 @@ SABORES_MENU = [
     "Rol Ferrero",
     "Rol Oreo",
     "Rol Dulce de Leche",
-    "Rol Queso Crema",
     "Rol Frutos Rojos",
+    "Rol Hershey's Cookies",
 ]
 
 
