@@ -28,7 +28,7 @@ st.set_page_config(
 NOMBRE_SHEET = os.getenv("SHEET_NAME", "Ventas_RolesCanela")
 PRODUCTO_BASE = "Rol de Canela Base"
 RENDIMIENTO_LOTE = 12
-PRECIO_PIEZA_DEFAULT = 55.0
+PRECIO_PIEZA_DEFAULT = 55
 
 # Datos para Transferencia
 TRANSFER_CLABE = "722969040850564557"
@@ -885,7 +885,24 @@ if st.session_state["role"] == "admin":
 # ==========================================
 #          PESTAÑA 1: PUNTO DE VENTA
 # ==========================================
+def limpiar_campos_pos():
+    st.session_state["pos_cliente"] = ""
+    st.session_state["pos_whatsapp"] = ""
+    st.session_state["pos_producto"] = SABORES_MENU[0]
+    st.session_state["pos_cantidad"] = 1
+    st.session_state["pos_precio"] = int(PRECIO_PIEZA_DEFAULT)
+    st.session_state["pos_metodo"] = "Efectivo"
+    st.session_state["pos_estado"] = "ACTIVA"
+    st.session_state["pos_transfer_ok"] = False
+    st.session_state["efectivo_rapido"] = int(PRECIO_PIEZA_DEFAULT)
+
+
 with tab_ventas:
+    if st.session_state.pop("reset_pos_flag", False) or "pos_cliente" not in st.session_state:
+        limpiar_campos_pos()
+    elif isinstance(st.session_state.get("pos_precio"), float):
+        st.session_state["pos_precio"] = int(round(st.session_state["pos_precio"]))
+
     h_col1, h_col2 = st.columns([8, 1])
     h_col1.subheader("💰 Cobrar y Registrar Pedido")
     with h_col2:
@@ -938,38 +955,44 @@ with tab_ventas:
         cliente_input = c_cli.text_input(
             "👤 Nombre del Cliente",
             placeholder="Ej. Andrea (Salón 4)",
-            help="Si lo dejas vacío se guardará como Mostrador."
+            help="Si lo dejas vacío se guardará como Mostrador.",
+            key="pos_cliente",
         )
         whatsapp_input = c_wa.text_input(
             "📲 WhatsApp del Cliente (Opcional)",
             placeholder="10 dígitos (ej. 9931234567)",
-            help="Opcional. Si lo llenas, el botón de WhatsApp abrirá directo su chat con el ticket listo."
+            help="Opcional. Si lo llenas, el botón de WhatsApp abrirá directo su chat con el ticket listo.",
+            key="pos_whatsapp",
         )
 
         producto_seleccionado = st.selectbox(
             "🥐 Sabor / Presentación",
             SABORES_MENU + ["Caja 6 Roles (Promo)"],
-            help="Elige el sabor del rol o la caja promocional de 6 piezas."
+            help="Elige el sabor del rol o la caja promocional de 6 piezas.",
+            key="pos_producto",
         )
         c_cant, c_prec = st.columns(2)
-        cantidad_input = c_cant.number_input("Cantidad", min_value=1, step=1, value=1)
+        cantidad_input = c_cant.number_input("Cantidad", min_value=1, step=1, key="pos_cantidad")
         precio_unitario_input = c_prec.number_input(
             "Precio por pieza ($)",
-            min_value=0.0,
-            step=5.0,
-            value=PRECIO_PIEZA_DEFAULT,
-            help="Precio estándar: $55.00 por rol."
+            min_value=0,
+            step=5,
+            format="%d",
+            help="Precio estándar: $55 por rol.",
+            key="pos_precio",
         )
 
         c_mp, c_est = st.columns(2)
         metodo_pago = c_mp.selectbox(
             "💳 Método de Pago",
-            ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"]
+            ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"],
+            key="pos_metodo",
         )
         estado_pedido = c_est.selectbox(
             "📌 Estado del Pedido",
             ["ACTIVA", "APARTADO"],
-            help="ACTIVA = ya pagado. APARTADO = reservado, pendiente de pago."
+            help="ACTIVA = ya pagado. APARTADO = reservado, pendiente de pago.",
+            key="pos_estado",
         )
 
         # Panel visual de Transferencia con CLABE y QR
@@ -1014,16 +1037,16 @@ with tab_ventas:
 
             transferencia_confirmada = st.checkbox(
                 "✅ Ya verifiqué que cayó la transferencia / vi comprobante",
-                value=False,
-                help="Si no está marcada, el pedido se guardará como APARTADO (Por Cobrar) para proteger tu caja."
+                help="Si no está marcada, el pedido se guardará como APARTADO (Por Cobrar) para proteger tu caja.",
+                key="pos_transfer_ok",
             )
 
     unidades_a_descontar = cantidad_input * 6 if producto_seleccionado == "Caja 6 Roles (Promo)" else cantidad_input
     if producto_seleccionado == "Caja 6 Roles (Promo)":
-        precio_caja = 300.0 if precio_unitario_input == PRECIO_PIEZA_DEFAULT else precio_unitario_input * 6
-        total_venta = cantidad_input * precio_caja
+        precio_caja = 300 if precio_unitario_input == PRECIO_PIEZA_DEFAULT else precio_unitario_input * 6
+        total_venta = int(round(cantidad_input * precio_caja))
     else:
-        total_venta = cantidad_input * precio_unitario_input
+        total_venta = int(round(cantidad_input * precio_unitario_input))
 
     precio_promedio = total_venta / unidades_a_descontar if unidades_a_descontar > 0 else 0.0
 
@@ -1042,7 +1065,7 @@ with tab_ventas:
             f"""
             <div class="qr-total-card" style="background:{bg_total}; color:{txt_total};">
                 <div style="font-size:0.9rem; font-weight:800; letter-spacing:1px;">{etiqueta_total}</div>
-                <div style="font-size:2.6rem; font-weight:900; line-height:1.15;">${total_venta:,.2f}</div>
+                <div style="font-size:2.6rem; font-weight:900; line-height:1.15;">${total_venta:,}</div>
                 <div style="font-size:0.85rem; font-weight:700; margin-top:4px;">
                     {unidades_a_descontar} pza(s) • {producto_seleccionado} • {metodo_pago}
                 </div>
@@ -1051,37 +1074,38 @@ with tab_ventas:
             unsafe_allow_html=True,
         )
 
-        pago_con = total_venta if estado_final_preview == "ACTIVA" else 0.0
-        cambio = 0.0
+        pago_con = total_venta if estado_final_preview == "ACTIVA" else 0
+        cambio = 0
 
         if metodo_pago == "Efectivo" and estado_final_preview == "ACTIVA":
             if "efectivo_rapido" not in st.session_state:
-                st.session_state["efectivo_rapido"] = float(total_venta)
+                st.session_state["efectivo_rapido"] = int(total_venta)
 
             st.caption("⚡ Billetes rápidos:")
             qb1, qb2, qb3, qb4 = st.columns(4)
             if qb1.button("Exacto", use_container_width=True):
-                st.session_state["efectivo_rapido"] = float(total_venta)
+                st.session_state["efectivo_rapido"] = int(total_venta)
             if qb2.button("$100", use_container_width=True):
-                st.session_state["efectivo_rapido"] = max(100.0, float(total_venta))
+                st.session_state["efectivo_rapido"] = max(100, int(total_venta))
             if qb3.button("$200", use_container_width=True):
-                st.session_state["efectivo_rapido"] = max(200.0, float(total_venta))
+                st.session_state["efectivo_rapido"] = max(200, int(total_venta))
             if qb4.button("$500", use_container_width=True):
-                st.session_state["efectivo_rapido"] = max(500.0, float(total_venta))
+                st.session_state["efectivo_rapido"] = max(500, int(total_venta))
 
-            valor_inicial_pago = max(float(total_venta), float(st.session_state["efectivo_rapido"]))
+            valor_inicial_pago = max(int(total_venta), int(round(st.session_state["efectivo_rapido"])))
             pago_con = st.number_input(
                 "💵 El cliente paga con ($):",
-                min_value=float(total_venta),
-                step=10.0,
+                min_value=int(total_venta),
+                step=10,
                 value=valor_inicial_pago,
+                format="%d",
             )
-            cambio = pago_con - total_venta
+            cambio = int(pago_con - total_venta)
             st.markdown(
                 f"""
                 <div class="qr-cambio-card">
                     <div style="font-size:0.8rem; font-weight:800;">CAMBIO A ENTREGAR</div>
-                    <div style="font-size:1.8rem; font-weight:900; color:#1E7E34;">${cambio:,.2f}</div>
+                    <div style="font-size:1.8rem; font-weight:900; color:#1E7E34;">${cambio:,}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1148,11 +1172,18 @@ with tab_ventas:
                             "wa_url": wa_url,
                             "msg": f"✅ Registro #{folio} guardado como **{estado_guardar}**. Stock restante: **{nuevo_stock} pzas**.",
                         }
-                        st.session_state["efectivo_rapido"] = float(PRECIO_PIEZA_DEFAULT)
+                        st.session_state["reset_pos_flag"] = True
                         st.cache_data.clear()
                         st.rerun()
                     except Exception as e:
                         st.error(f"❌ Error escribiendo en Google Sheets: {e}")
+
+        st.button(
+            "🧹 LIMPIAR CAMPOS",
+            on_click=limpiar_campos_pos,
+            use_container_width=True,
+            help="Reinicia cliente, WhatsApp, sabor, cantidad y método de pago para un nuevo pedido.",
+        )
 
     # --- GESTIÓN DE ÚLTIMO REGISTRO ---
     st.divider()
