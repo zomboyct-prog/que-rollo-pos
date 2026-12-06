@@ -15,24 +15,24 @@ from fpdf.enums import XPos, YPos
 
 # --- 1. CONFIGURACIÓN DE PÁGINA (Debe ir siempre primero) ---
 st.set_page_config(
-    page_title="Qué Rollo POS | Roles de Canela",
+    page_title="Qué Rollo POS | Roles de Canela & Más",
     page_icon="🥐",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 # ==========================================
-#          CONSTANTES Y PALETA DE MARCA
+#      CONSTANTES, RECETA Y PALETA DE MARCA
 # ==========================================
 NOMBRE_SHEET = os.getenv("SHEET_NAME", "Ventas_RolesCanela")
 PRODUCTO_BASE = "Rol de Canela Base"
 RENDIMIENTO_LOTE = 12
 PRECIO_PIEZA_DEFAULT = 55.0
 PRECIO_CAFE_INDIVIDUAL = 55.0
-PRECIO_PROMO_COMBO = 95.0  # 1 Rol ($55) + 1 Café ($40)
-COSTO_UNITARIO_PROMEDIO = 21.23
+PRECIO_PROMO_COMBO = 95.0  # 1 Rol ($55) + 1 Café ($40 en promo)
+COSTO_PROMEDIO_ROL = 21.23
 META_ROLES_STAND = 100
-META_STAND_MXN = 2500.0
+PRESUPUESTO_STAND = 2500.0
 
 DATOS_TRANSFERENCIA = {
     "clabe": "722969040850564557",
@@ -53,11 +53,11 @@ COLOR_ROSA = (226, 90, 156)
 COLOR_ROSA_CLARO = (247, 199, 232)
 COLOR_LILA = (212, 181, 246)
 COLOR_CAFE_OSCURO = (45, 27, 20)
-COLOR_BLANCO = (255, 255, 255)
 COLOR_MENTA = (202, 255, 191)
-COLOR_CORAL_SUAVE = (255, 173, 173)
+COLOR_CORAL = (255, 173, 173)
+COLOR_BLANCO = (255, 255, 255)
 
-# Receta exacta del proyecto por lote de 12 roles (Masa + Relleno + Frosting)
+# Receta exacta solo de la Masa para 12 roles (para cálculo de merma de masa cruda)
 RECETA_MASA = {
     "Harina de trigo": 570.0,
     "Leche en polvo": 30.0,
@@ -70,20 +70,21 @@ RECETA_MASA = {
     "Mantequilla": 90.0,
 }
 
+# Receta completa oficial para 1 lote de 12 roles (Masa + Relleno + Frosting)
 RECETA_ROL = {
     "Harina de trigo": 570.0,
-    "Mantequilla": 210.0,   # 90g masa + 80g relleno + 40g frosting
-    "Leche": 270.0,
-    "Queso crema": 160.0,   # 70g relleno + 90g frosting
-    "Azúcar mascabado": 80.0,
-    "Azúcar blanca": 60.0,
-    "Azúcar pulverizada": 60.0,
-    "Vainilla": 37.0,       # 15ml masa + 12ml relleno + 10ml frosting
     "Leche en polvo": 30.0,
     "Levadura seca": 15.0,
-    "Canela": 10.0,
-    "Sal": 7.0,             # 5g masa + 2g frosting
+    "Leche": 270.0,
+    "Vainilla": 37.0,
+    "Azúcar blanca": 60.0,
+    "Azúcar mascabado": 80.0,
+    "Azúcar pulverizada": 60.0,
+    "Sal": 7.0,
     "Huevo": 2.0,
+    "Mantequilla": 210.0,
+    "Queso crema": 160.0,
+    "Canela molida": 10.0,
 }
 
 SABORES_MENU = [
@@ -97,14 +98,14 @@ SABORES_MENU = [
 ]
 
 SABORES_CAFE = [
-    "Café Clásico (Americano)",
     "Café Caramelo",
     "Café Vainilla",
     "Café Avellana",
     "Café Baileys",
+    "Café Clásico (Americano)",
 ]
 
-# Permisos estrictos: Juan Ángel = único admin; Nelly = única encargada de producción; resto = vendedores
+# Permisos estrictos: Juan Ángel = único admin; Nelly = encargada de producción; resto = vendedores
 EQUIPO_QUERROLLO = {
     "Juan Ángel (Admin)": {"rol": "admin", "pin_key": "pin_juan_angel", "pin_default": "2026"},
     "Nelly Alba (Producción)": {"rol": "produccion", "pin_key": "pin_nelly", "pin_default": "1111"},
@@ -119,7 +120,7 @@ EQUIPO_QUERROLLO = {
 # ==========================================
 #      UTILIDADES VISUALES, LOGO Y QR
 # ==========================================
-def encontrar_archivo_imagen(candidatos):
+def encontrar_archivo(candidatos):
     for nombre in candidatos:
         if os.path.exists(nombre):
             return nombre
@@ -127,11 +128,11 @@ def encontrar_archivo_imagen(candidatos):
 
 
 def encontrar_logo():
-    return encontrar_archivo_imagen(["logo.jpg", "logo.png", "logo.jpeg"])
+    return encontrar_archivo(["logo.jpg", "logo.png", "logo.jpeg"])
 
 
 def encontrar_qr():
-    return encontrar_archivo_imagen(["qr.jpg", "qr.png", "qr.jpeg"])
+    return encontrar_archivo(["qr.jpg", "qr.png", "qr.jpeg"])
 
 
 @st.cache_data
@@ -151,41 +152,6 @@ def logo_base64():
 
 def qr_base64():
     return imagen_base64(encontrar_qr())
-
-
-def limpiar_telefono_wa(telefono):
-    if not telefono:
-        return ""
-    digitos = "".join(c for c in str(telefono) if c.isdigit())
-    if len(digitos) == 10:
-        return "52" + digitos
-    return digitos
-
-
-def construir_link_whatsapp(telefono, folio, cliente, total, metodo_pago, estado, resumen_items=""):
-    nombre_cli = cliente.strip() if cliente and cliente.strip() else "amigo(a)"
-    if estado == "APARTADO" and metodo_pago == "Transferencia":
-        mensaje = (
-            f"Hola {nombre_cli}, gracias por tu pedido en QUE ROLLO.\n\n"
-            f"Te enviamos tu comprobante digital en PDF del pedido #{folio} por ${int(round(total)):,}.\n\n"
-            f"Como quedo apartado por transferencia, te compartimos los datos para realizar tu pago:\n"
-            f"- CLABE: {DATOS_TRANSFERENCIA['clabe']}\n"
-            f"- Beneficiario: {DATOS_TRANSFERENCIA['beneficiario']}\n"
-            f"- Institucion: {DATOS_TRANSFERENCIA['institucion']}\n\n"
-            f"En cuanto realices la transferencia nos envias tu comprobante por aqui. Muchas gracias!"
-        )
-    else:
-        mensaje = (
-            f"Hola {nombre_cli}, gracias por tu compra en QUE ROLLO.\n\n"
-            f"Aqui te compartimos el comprobante en PDF de tu pedido #{folio}. "
-            f"Esperamos que lo disfrutes mucho!"
-        )
-
-    texto_codificado = urllib.parse.quote(mensaje, safe="")
-    tel_limpio = limpiar_telefono_wa(telefono)
-    if tel_limpio:
-        return f"https://api.whatsapp.com/send?phone={tel_limpio}&text={texto_codificado}"
-    return f"https://api.whatsapp.com/send?text={texto_codificado}"
 
 
 def inyectar_estilo_querollo():
@@ -215,15 +181,18 @@ def inyectar_estilo_querollo():
         div[data-testid="stMetricLabel"] {{
             color: {HEX_CAFE};
             font-weight: 700;
-            font-size: 0.9rem !important;
             white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+            font-size: 0.9rem !important;
         }}
         div[data-testid="stMetricValue"] {{
             color: {HEX_CANELA};
             font-weight: 900;
             font-size: 1.55rem !important;
-            line-height: 1.2 !important;
-            white-space: nowrap !important;
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
         }}
         button[kind="primary"] {{
             background-color: {HEX_CANELA} !important;
@@ -256,7 +225,7 @@ def inyectar_estilo_querollo():
             border: 2px solid {HEX_CAFE} !important;
             border-radius: 10px 10px 0 0 !important;
             margin-right: 6px !important;
-            padding: 8px 14px !important;
+            padding: 8px 16px !important;
             font-weight: 800 !important;
         }}
         button[data-baseweb="tab"][aria-selected="true"] {{
@@ -330,19 +299,20 @@ def inyectar_estilo_querollo():
         .qr-transfer-card {{
             background-color: #FFFFFF;
             border: 3px solid {HEX_CAFE};
-            border-radius: 16px;
+            border-radius: 14px;
             padding: 14px 16px;
-            box-shadow: 5px 5px 0px {HEX_CAFE};
-            margin: 10px 0 14px 0;
+            box-shadow: 4px 4px 0px {HEX_CAFE};
+            margin: 10px 0;
         }}
         .qr-badge {{
             display: inline-block;
-            padding: 5px 12px;
+            padding: 6px 14px;
             border: 2px solid {HEX_CAFE};
             border-radius: 999px;
             font-weight: 800;
-            font-size: 0.85rem;
+            font-size: 0.88rem;
             box-shadow: 2px 2px 0px {HEX_CAFE};
+            margin-bottom: 8px;
         }}
         .qr-wa-btn {{
             display: block;
@@ -351,18 +321,14 @@ def inyectar_estilo_querollo():
             background-color: #25D366;
             color: #FFFFFF !important;
             text-decoration: none !important;
-            font-weight: 900;
-            font-size: 1rem;
-            padding: 11px 16px;
             border: 3px solid {HEX_CAFE};
             border-radius: 12px;
+            padding: 10px 14px;
+            font-weight: 800;
             box-shadow: 4px 4px 0px {HEX_CAFE};
-            margin-top: 4px;
         }}
         .qr-wa-btn:hover {{
             background-color: #1EBE5D;
-            transform: translate(-1px, -1px);
-            box-shadow: 5px 5px 0px {HEX_CAFE};
         }}
         </style>
         """,
@@ -379,7 +345,7 @@ def render_banner():
             {img_html}
             <div>
                 <p class="qr-banner-title">QUÉ ROLLO POS</p>
-                <p class="qr-banner-sub">Mucho rollo, mucho sabor • Roles de Canela Artesanales & Café</p>
+                <p class="qr-banner-sub">Mucho rollo, mucho sabor • Roles de Canela, Cafés, Custodia y Finanzas</p>
             </div>
         </div>
         """,
@@ -395,13 +361,14 @@ def boton_info(titulo, texto):
 
 inyectar_estilo_querollo()
 
+
 # ==========================================
-#          SISTEMA DE LOGIN POR INTEGRANTE
+#      SISTEMA DE LOGIN INDIVIDUAL (PIN)
 # ==========================================
-def obtener_password(clave_secreto, valor_default):
+def obtener_secreto(clave, valor_default):
     try:
-        if clave_secreto in st.secrets:
-            return str(st.secrets[clave_secreto])
+        if clave in st.secrets:
+            return str(st.secrets[clave])
     except Exception:
         pass
     return valor_default
@@ -412,7 +379,7 @@ if "role" not in st.session_state:
 if "user_name" not in st.session_state:
     st.session_state["user_name"] = None
 
-if st.session_state["role"] is None:
+if st.session_state["role"] is None or st.session_state["user_name"] is None:
     col1, col2, col3 = st.columns([1, 1.3, 1])
     with col2:
         logo_uri = logo_base64()
@@ -436,18 +403,18 @@ if st.session_state["role"] is None:
         )
         with st.form("login_form"):
             usuario_sel = st.selectbox("¿Quién eres?", list(EQUIPO_QUERROLLO.keys()))
-            password = st.text_input("PIN de acceso", type="password")
+            pin_ingresado = st.text_input("PIN Personal", type="password")
             submit = st.form_submit_button("Entrar al Sistema", type="primary", use_container_width=True)
 
             if submit:
                 info_u = EQUIPO_QUERROLLO[usuario_sel]
-                pin_correcto = obtener_password(info_u["pin_key"], info_u["pin_default"])
-                if password == pin_correcto:
+                pin_correcto = obtener_secreto(info_u["pin_key"], info_u["pin_default"])
+                if pin_ingresado.strip() == pin_correcto:
                     st.session_state["role"] = info_u["rol"]
                     st.session_state["user_name"] = usuario_sel
                     st.rerun()
                 else:
-                    st.error("❌ PIN incorrecto para este usuario")
+                    st.error("❌ PIN incorrecto. Verifica tu clave personal.")
     st.stop()
 
 ES_ADMIN = st.session_state["role"] == "admin"
@@ -490,15 +457,24 @@ def obtener_recursos():
                 "Cantidad_Roles", "Detalle_Sabores", "Estado", "Monto_Efectivo", "Notas"
             ])
 
-        return doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas
+        try:
+            sheet_permisos = doc.worksheet("Permisos")
+        except Exception:
+            sheet_permisos = doc.add_worksheet(title="Permisos", rows=50, cols=3)
+            sheet_permisos.append_row(["Usuario", "Acceso_Cocina", "Actualizado_Por"])
+            for u_nom in EQUIPO_QUERROLLO.keys():
+                default_acc = "SI" if EQUIPO_QUERROLLO[u_nom]["rol"] in ["admin", "produccion"] else "NO"
+                sheet_permisos.append_row([u_nom, default_acc, "Sistema"])
+
+        return doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas, sheet_permisos
     except Exception as e:
         st.error(f"❌ Error de conexión a Google Sheets ({NOMBRE_SHEET}): {e}")
-        return None, None, None, None, None, None
+        return None, None, None, None, None, None, None
 
 
 @st.cache_data(ttl=60)
 def obtener_stock_base():
-    _, sheet_inv, _, _, _, _ = obtener_recursos()
+    _, sheet_inv, _, _, _, _, _ = obtener_recursos()
     if sheet_inv:
         try:
             celda = sheet_inv.find(PRODUCTO_BASE)
@@ -511,7 +487,7 @@ def obtener_stock_base():
 
 @st.cache_data(ttl=60)
 def obtener_ventas_historial():
-    _, _, sheet_v, _, _, _ = obtener_recursos()
+    _, _, sheet_v, _, _, _, _ = obtener_recursos()
     if sheet_v:
         try:
             return sheet_v.get_all_values()
@@ -522,13 +498,14 @@ def obtener_ventas_historial():
 
 @st.cache_data(ttl=60)
 def obtener_df(hoja):
-    _, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas = obtener_recursos()
+    _, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas, sheet_permisos = obtener_recursos()
     hojas_dict = {
         "Inventario": sheet_inv,
         "Ventas": sheet_v,
         "Gastos": sheet_gas,
         "Deudas": sheet_deudas,
         "Entregas": sheet_entregas,
+        "Permisos": sheet_permisos,
     }
     sheet = hojas_dict.get(hoja)
     if sheet:
@@ -546,33 +523,44 @@ def obtener_df(hoja):
     return pd.DataFrame()
 
 
+def tiene_acceso_cocina(usuario):
+    if usuario in ["Juan Ángel (Admin)", "Nelly Alba (Producción)"]:
+        return True
+    df_perm = obtener_df("Permisos")
+    if not df_perm.empty and "Usuario" in df_perm.columns and "Acceso_Cocina" in df_perm.columns:
+        fila = df_perm[df_perm["Usuario"].astype(str).str.strip() == usuario]
+        if not fila.empty:
+            return str(fila["Acceso_Cocina"].iloc[0]).strip().upper() == "SI"
+    return False
+
+
 def normalizar_texto(texto):
     s = str(texto).strip().lower()
     s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
     return s
 
 
-def normalizar_folio(folio_raw):
-    s = str(folio_raw).strip().lstrip("'").lstrip("#").strip()
-    if "e+" in s.lower():
+def normalizar_folio(valor):
+    s = str(valor).strip().lstrip("'").lstrip("#").strip()
+    if "e+" in s.lower() or "e-" in s.lower():
         try:
-            s = f"{int(float(s))}"
+            s = str(int(float(s)))
         except Exception:
             pass
-    if s.endswith(".0"):
+    elif s.endswith(".0"):
         s = s[:-2]
     return s
 
 
-def parsear_fecha_flexible(fecha_str):
-    if not fecha_str:
+def parsear_fecha_segura(texto_fecha):
+    if not texto_fecha:
         return None
-    solo_fecha = str(fecha_str).strip().split(" ")[0]
+    parte = str(texto_fecha).strip().split(" ")[0]
     for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%Y/%m/%d", "%m/%d/%Y"):
         try:
-            return datetime.datetime.strptime(solo_fecha, fmt).date()
+            return datetime.datetime.strptime(parte, fmt).date()
         except Exception:
-            continue
+            pass
     return None
 
 
@@ -627,14 +615,17 @@ def registrar_ledger(sheet_gas, producto, costo_total, cantidad, categoria):
     sheet_gas.append_row([fecha_hora, producto, float(costo_total), float(cantidad), categoria])
 
 
-def registrar_entrega_custodia(sheet_entregas, tipo, entrega_de, recibe_a, cant_roles, detalle_sabores, estado="CONFIRMADA", monto_efectivo=0.0, notas=""):
+def registrar_entrega_custodia(
+    sheet_entregas, tipo, entrega_de, recibe_a, cant_roles,
+    detalle_sabores, estado="PENDIENTE", monto_efectivo=0.0, notas=""
+):
     if not sheet_entregas:
         return
     ahora = datetime.datetime.now()
-    id_mov = f"'{ahora.strftime('%Y%m%d%H%M%S')}"
+    id_mov = ahora.strftime("%Y%m%d%H%M%S")
     fecha_txt = ahora.strftime("%d/%m/%Y %H:%M:%S")
     sheet_entregas.append_row([
-        id_mov,
+        f"'{id_mov}",
         fecha_txt,
         tipo,
         entrega_de,
@@ -655,6 +646,7 @@ def calcular_custodia_equipo(df_entregas):
             "vendidos": 0,
             "devueltos": 0,
             "merma_ruta": 0,
+            "cortesias": 0,
             "en_mano": 0,
             "efectivo_ventas": 0.0,
             "efectivo_entregado": 0.0,
@@ -691,14 +683,45 @@ def calcular_custodia_equipo(df_entregas):
             resumen[de_u]["devueltos"] += cant
         elif tipo == "MERMA_VENDEDOR" and de_u in resumen:
             resumen[de_u]["merma_ruta"] += cant
+        elif tipo == "CORTESIA_VENDEDOR" and de_u in resumen:
+            resumen[de_u]["cortesias"] += cant
         elif tipo == "ENTREGA_EFECTIVO" and de_u in resumen:
             resumen[de_u]["efectivo_entregado"] += monto
 
     for u, d in resumen.items():
-        d["en_mano"] = d["recibidos"] - d["vendidos"] - d["devueltos"] - d["merma_ruta"]
+        d["en_mano"] = d["recibidos"] - d["vendidos"] - d["devueltos"] - d["merma_ruta"] - d["cortesias"]
         d["efectivo_pendiente"] = max(0.0, d["efectivo_ventas"] - d["efectivo_entregado"])
 
     return resumen
+
+
+def construir_link_whatsapp(telefono_raw, folio, cliente, total, metodo_pago, estado, producto):
+    digitos = "".join(ch for ch in str(telefono_raw or "") if ch.isdigit())
+    if len(digitos) == 10:
+        digitos = "52" + digitos
+
+    cli_txt = cliente.strip() if cliente and cliente.strip() else "cliente"
+    if estado == "APARTADO" and metodo_pago == "Transferencia":
+        mensaje = (
+            f"Hola {cli_txt}! Te saludamos de *Que Rollo*.\n"
+            f"Aqui te enviamos tu comprobante en PDF del pedido *#{folio}* (apartado pendiente de transferencia).\n\n"
+            f"*Datos para transferir (${int(round(total)):,}):*\n"
+            f"- CLABE: {DATOS_TRANSFERENCIA['clabe']}\n"
+            f"- Beneficiario: {DATOS_TRANSFERENCIA['beneficiario']}\n"
+            f"- Institucion: {DATOS_TRANSFERENCIA['institucion']}\n\n"
+            f"En cuanto nos compartas tu comprobante lo confirmamos. Gracias por tu compra! @querollovhsa"
+        )
+    else:
+        mensaje = (
+            f"Hola {cli_txt}! Te saludamos de *Que Rollo*.\n"
+            f"Muchas gracias por tu compra! Enseguida te adjuntamos tu comprobante en PDF del folio *#{folio}*.\n"
+            f"Esperamos que lo disfrutes mucho! @querollovhsa"
+        )
+
+    texto_codificado = urllib.parse.quote(mensaje)
+    if digitos:
+        return f"https://api.whatsapp.com/send?phone={digitos}&text={texto_codificado}"
+    return f"https://api.whatsapp.com/send?text={texto_codificado}"
 
 
 # ==========================================
@@ -708,15 +731,8 @@ def texto_pdf_seguro(texto):
     if texto is None:
         return ""
     reemplazos = {
-        "—": "-",
-        "–": "-",
-        "“": '"',
-        "”": '"',
-        "‘": "'",
-        "’": "'",
-        "…": "...",
-        "•": "-",
-        "×": "x",
+        "—": "-", "–": "-", "“": '"', "”": '"', "‘": "'", "’": "'",
+        "…": "...", "•": "-", "🥐": "", "☕": "", "📦": "",
     }
     s = str(texto)
     for k, v in reemplazos.items():
@@ -724,56 +740,59 @@ def texto_pdf_seguro(texto):
     return s.encode("latin-1", errors="ignore").decode("latin-1")
 
 
-class TicketRolesCanela(FPDF):
-    def header(self):
+class TicketQueRollo(FPDF):
+    def dibujar_fondo_y_encabezado(self, subtitulo="ROLES DE CANELA & MÁS - MUCHO ROLLO, MUCHO SABOR"):
         self.set_fill_color(*COLOR_CREMA)
         self.rect(0, 0, 210, 297, "F")
 
         self.set_fill_color(*COLOR_ROSA_CLARO)
-        self.ellipse(165, -20, 70, 70, "F")
+        self.ellipse(-18, 250, 62, 62, "F")
         self.set_fill_color(*COLOR_LILA)
-        self.ellipse(-25, 245, 80, 80, "F")
+        self.ellipse(172, 255, 58, 58, "F")
 
-        self.set_fill_color(*COLOR_CAFE_OSCURO)
-        self.rect(12, 12, 188, 36, "F")
         self.set_fill_color(*COLOR_CANELA)
-        self.set_draw_color(*COLOR_CAFE_OSCURO)
-        self.set_line_width(0.8)
-        self.rect(10, 10, 188, 36, "FD")
-
+        self.rect(0, 0, 210, 44, "F")
         self.set_fill_color(*COLOR_ROSA)
-        self.rect(10, 41, 188, 5, "F")
+        self.rect(0, 44, 210, 5, "F")
+        self.set_draw_color(*COLOR_CAFE_OSCURO)
+        self.set_line_width(1.0)
+        self.line(0, 49, 210, 49)
 
         ruta_logo = encontrar_logo()
         if ruta_logo:
             try:
+                self.set_fill_color(*COLOR_CAFE_OSCURO)
+                self.rect(164.5, 7.5, 31, 31, "F")
                 self.set_fill_color(*COLOR_BLANCO)
-                self.rect(162, 13, 30, 30, "FD")
-                self.image(ruta_logo, x=163.5, y=14.5, w=27)
+                self.set_draw_color(*COLOR_CAFE_OSCURO)
+                self.set_line_width(0.8)
+                self.rect(163, 6, 31, 31, "DF")
+                self.image(ruta_logo, x=164.5, y=7.5, w=28, h=28)
             except Exception:
                 pass
 
-        self.set_xy(16, 14)
+        self.set_xy(14, 10)
         self.set_text_color(*COLOR_BLANCO)
-        self.set_font("helvetica", "B", 24)
-        self.cell(140, 11, texto_pdf_seguro("QUÉ ROLLO"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="L")
+        self.set_font("helvetica", "B", 28)
+        self.cell(140, 14, texto_pdf_seguro("QUÉ ROLLO"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-        self.set_x(16)
+        self.set_x(14)
         self.set_font("helvetica", "B", 9.5)
         self.set_text_color(*COLOR_CREMA)
-        self.cell(140, 5.5, texto_pdf_seguro("MUCHO ROLLO, MUCHO SABOR - ROLES DE CANELA & CAFÉ"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="L")
+        self.cell(140, 6, texto_pdf_seguro(subtitulo), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-        self.set_x(16)
-        self.set_font("helvetica", "", 8.5)
+        self.set_x(14)
+        self.set_font("helvetica", "", 9)
         self.set_text_color(*COLOR_BLANCO)
-        self.cell(140, 5, texto_pdf_seguro("Comprobante Digital de Compra  |  @querollovhsa"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="L")
-        self.ln(10)
+        self.cell(140, 5, texto_pdf_seguro("Villahermosa, Tabasco  |  Instagram: @querollovhsa"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    def footer(self):
-        self.set_y(-16)
-        self.set_font("helvetica", "B", 8.5)
-        self.set_text_color(*COLOR_CAFE_OSCURO)
-        self.cell(0, 5, texto_pdf_seguro("Gracias por apoyar nuestro emprendimiento local  •  Instagram: @querollovhsa"), align="C")
+    def tarjeta_brutal(self, x, y, w, h, fill_rgb=COLOR_BLANCO, sombra=2.2):
+        self.set_fill_color(*COLOR_CAFE_OSCURO)
+        self.rect(x + sombra, y + sombra, w, h, "F")
+        self.set_fill_color(*fill_rgb)
+        self.set_draw_color(*COLOR_CAFE_OSCURO)
+        self.set_line_width(0.75)
+        self.rect(x, y, w, h, "DF")
 
 
 def generar_pdf_ticket(
@@ -781,294 +800,302 @@ def generar_pdf_ticket(
     metodo_pago, pago_con, cambio, estado, producto="Rol Clásico",
     items_lista=None, atendio=""
 ):
-    pdf = TicketRolesCanela()
+    pdf = TicketQueRollo()
+    pdf.set_auto_page_break(auto=False)
     pdf.add_page()
-    folio_limpio = normalizar_folio(folio)
+    pdf.dibujar_fondo_y_encabezado()
+
+    # --- TARJETA 1: DATOS DEL PEDIDO Y ESTADO ---
+    pdf.tarjeta_brutal(14, 57, 182, 34, COLOR_BLANCO)
 
     if estado == "CANCELADO":
-        pdf.set_font("helvetica", "B", 46)
-        pdf.set_text_color(235, 190, 190)
-        pdf.set_y(140)
-        pdf.cell(0, 0, "PEDIDO CANCELADO", align="C")
+        bg_badge, txt_badge = COLOR_CORAL, "CANCELADO"
     elif estado == "APARTADO":
-        pdf.set_font("helvetica", "B", 38)
-        pdf.set_text_color(225, 205, 235)
-        pdf.set_y(140)
-        pdf.cell(0, 0, "APARTADO / POR COBRAR", align="C")
-
-    y_top = 53
-    pdf.set_fill_color(*COLOR_CAFE_OSCURO)
-    pdf.rect(11.5, y_top + 1.5, 114, 34, "F")
-    pdf.set_fill_color(*COLOR_BLANCO)
-    pdf.set_draw_color(*COLOR_CAFE_OSCURO)
-    pdf.set_line_width(0.7)
-    pdf.rect(10, y_top, 114, 34, "FD")
-
-    nombre_cli = texto_pdf_seguro(cliente.strip().upper() if cliente and cliente.strip() else "CLIENTE MOSTRADOR")
-    pdf.set_xy(14, y_top + 3)
-    pdf.set_font("helvetica", "B", 8)
-    pdf.set_text_color(*COLOR_ROSA)
-    pdf.cell(106, 4.5, "DATOS DEL PEDIDO", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    pdf.set_x(14)
-    pdf.set_font("helvetica", "B", 11.5)
-    pdf.set_text_color(*COLOR_CAFE_OSCURO)
-    pdf.cell(106, 6.5, f"CLIENTE: {nombre_cli[:32]}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    pdf.set_x(14)
-    pdf.set_font("helvetica", "", 9)
-    pdf.cell(106, 5, texto_pdf_seguro(f"Fecha: {fecha}   |   {semana}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    pdf.set_x(14)
-    pdf.cell(106, 5, texto_pdf_seguro(f"Método de pago: {metodo_pago}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    if atendio:
-        pdf.set_x(14)
-        pdf.set_font("helvetica", "I", 8)
-        pdf.cell(106, 4.5, texto_pdf_seguro(f"Atendió: {atendio}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    pdf.set_fill_color(*COLOR_CAFE_OSCURO)
-    pdf.rect(129.5, y_top + 1.5, 68.5, 34, "F")
-    pdf.set_fill_color(*COLOR_ROSA_CLARO)
-    pdf.rect(128, y_top, 68.5, 34, "FD")
-
-    pdf.set_xy(131, y_top + 3)
-    pdf.set_font("helvetica", "B", 8)
-    pdf.set_text_color(*COLOR_CAFE_OSCURO)
-    pdf.cell(62.5, 4.5, "FOLIO DE VENTA", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    pdf.set_x(131)
-    pdf.set_font("helvetica", "B", 10)
-    pdf.set_text_color(*COLOR_CANELA)
-    pdf.cell(62.5, 6.5, texto_pdf_seguro(f"#{folio_limpio}"), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    if estado == "ACTIVA":
-        bg_est, txt_est = COLOR_MENTA, "PAGADO"
-    elif estado == "APARTADO":
-        bg_est, txt_est = COLOR_LILA, "APARTADO"
+        bg_badge, txt_badge = COLOR_LILA, "APARTADO / POR COBRAR"
     else:
-        bg_est, txt_est = COLOR_CORAL_SUAVE, "CANCELADO"
+        bg_badge, txt_badge = COLOR_MENTA, "PAGADO"
 
-    pdf.set_fill_color(*bg_est)
-    pdf.rect(136, y_top + 18, 52.5, 9, "FD")
-    pdf.set_xy(136, y_top + 19.5)
+    pdf.tarjeta_brutal(124, 62, 66, 11, bg_badge, sombra=1.4)
+    pdf.set_xy(124, 62)
     pdf.set_font("helvetica", "B", 10)
     pdf.set_text_color(*COLOR_CAFE_OSCURO)
-    pdf.cell(52.5, 6, txt_est, align="C")
+    pdf.cell(66, 11, texto_pdf_seguro(txt_badge), align="C")
 
-    # Tabla de detalle de productos
-    y_tabla = 94
-    if not items_lista:
-        items_lista = [{
-            "desc": f"{producto} (artesanal)",
-            "cant": cantidad,
-            "subtotal": total,
-        }]
-
-    alto_filas = max(16, len(items_lista) * 10 + 4)
-    alto_tabla = 11 + alto_filas
-
-    pdf.set_fill_color(*COLOR_CAFE_OSCURO)
-    pdf.rect(11.5, y_tabla + 1.5, 188, alto_tabla, "F")
-    pdf.set_fill_color(*COLOR_BLANCO)
-    pdf.rect(10, y_tabla, 188, alto_tabla, "FD")
-
-    pdf.set_xy(10, y_tabla)
-    pdf.set_fill_color(*COLOR_CAFE_OSCURO)
-    pdf.set_text_color(*COLOR_BLANCO)
+    pdf.set_xy(19, 61)
     pdf.set_font("helvetica", "B", 10)
-    pdf.cell(112, 11, texto_pdf_seguro("  DESCRIPCIÓN DEL PRODUCTO"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="L", fill=True)
-    pdf.cell(32, 11, "CANT.", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
-    pdf.cell(44, 11, "IMPORTE", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
+    pdf.set_text_color(*COLOR_ROSA)
+    pdf.cell(35, 6, "COMPROBANTE", border=0)
+    pdf.set_text_color(*COLOR_CANELA)
+    pdf.set_font("helvetica", "B", 13)
+    pdf.cell(65, 6, texto_pdf_seguro(f"#{folio}"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    y_fila = y_tabla + 12
-    for it in items_lista:
-        pdf.set_xy(10, y_fila)
-        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    nombre_cli = texto_pdf_seguro(cliente.strip().upper() if cliente and cliente.strip() else "MOSTRADOR")
+    pdf.set_xy(19, 69)
+    pdf.set_font("helvetica", "B", 12)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(100, 7, f"CLIENTE: {nombre_cli[:32]}", border=0)
+
+    pdf.set_xy(19, 77)
+    pdf.set_font("helvetica", "", 9.5)
+    pdf.set_text_color(90, 70, 60)
+    atendio_txt = f"   |   Atendio: {atendio}" if atendio else ""
+    pdf.cell(170, 6, texto_pdf_seguro(f"Fecha: {fecha}   |   {semana}{atendio_txt}"), border=0)
+
+    pdf.set_xy(19, 83)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(170, 6, texto_pdf_seguro(f"Metodo de pago: {metodo_pago.upper()}"), border=0)
+
+    # --- TARJETA 2: DETALLE DE PRODUCTOS ---
+    filas_items = items_lista if items_lista else [{
+        "desc": producto,
+        "cant": cantidad,
+        "precio_unit": promedio,
+        "subtotal": total,
+    }]
+    alto_tabla = max(38, 22 + len(filas_items) * 11)
+    pdf.tarjeta_brutal(14, 99, 182, alto_tabla, COLOR_BLANCO)
+
+    pdf.set_fill_color(*COLOR_ROSA)
+    pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+    pdf.set_line_width(0.6)
+    pdf.rect(14, 99, 182, 11, "DF")
+
+    pdf.set_xy(18, 100)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(*COLOR_BLANCO)
+    pdf.cell(96, 9, texto_pdf_seguro("DESCRIPCIÓN DEL PEDIDO"), border=0)
+    pdf.cell(22, 9, "CANT.", border=0, align="C")
+    pdf.cell(28, 9, "UNITARIO", border=0, align="C")
+    pdf.cell(30, 9, "IMPORTE", border=0, align="R")
+
+    y_row = 113
+    for it in filas_items[:8]:
+        pdf.set_xy(18, y_row)
         pdf.set_font("helvetica", "B", 10)
-        pdf.cell(112, 9, texto_pdf_seguro(f"  {it['desc'][:48]}"), 0, new_x=XPos.RIGHT, new_y=YPos.TOP)
+        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        pdf.cell(96, 9, texto_pdf_seguro(f"- {it['desc']}"[:48]), border=0)
         pdf.set_font("helvetica", "", 10)
-        pdf.cell(32, 9, f"{it['cant']}", 0, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C")
+        pdf.cell(22, 9, f"{it['cant']}", border=0, align="C")
+        pdf.cell(28, 9, f"${it['precio_unit']:,.0f}", border=0, align="C")
+        pdf.set_font("helvetica", "B", 10)
         pdf.set_text_color(*COLOR_CANELA)
-        pdf.set_font("helvetica", "B", 10.5)
-        pdf.cell(44, 9, f"$ {float(it['subtotal']):,.2f}", 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
-        y_fila += 10
+        pdf.cell(30, 9, f"${it['subtotal']:,.0f}", border=0, align="R")
+        y_row += 10
 
-    y_totales = y_tabla + alto_tabla + 8
-    pdf.set_fill_color(*COLOR_CAFE_OSCURO)
-    pdf.rect(11.5, y_totales + 1.5, 96, 42, "F")
-    pdf.set_fill_color(*COLOR_CREMA)
-    pdf.rect(10, y_totales, 96, 42, "FD")
+    # --- TARJETA 3: TOTALES Y RECOMENDACIÓN / TRANSFERENCIA ---
+    y_inf = 99 + alto_tabla + 10
+    if y_inf > 205:
+        y_inf = 205
 
     if estado == "APARTADO" and metodo_pago == "Transferencia":
-        pdf.set_xy(14, y_totales + 3)
-        pdf.set_font("helvetica", "B", 8.5)
-        pdf.set_text_color(*COLOR_ROSA)
-        pdf.cell(88, 5, "DATOS PARA TRANSFERENCIA", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_x(14)
-        pdf.set_font("helvetica", "B", 8.5)
+        pdf.tarjeta_brutal(14, y_inf, 102, 46, COLOR_ROSA_CLARO)
+        pdf.set_xy(19, y_inf + 4)
+        pdf.set_font("helvetica", "B", 10.5)
         pdf.set_text_color(*COLOR_CAFE_OSCURO)
-        pdf.cell(88, 5, f"CLABE: {DATOS_TRANSFERENCIA['clabe']}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_x(14)
-        pdf.set_font("helvetica", "", 8)
-        pdf.cell(88, 4.5, texto_pdf_seguro(f"Titular: {DATOS_TRANSFERENCIA['beneficiario']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_x(14)
-        pdf.cell(88, 4.5, texto_pdf_seguro(f"Banco: {DATOS_TRANSFERENCIA['institucion']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.cell(92, 6, texto_pdf_seguro("DATOS PARA TRANSFERIR"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("helvetica", "", 9)
+        pdf.set_x(19)
+        pdf.cell(92, 6, texto_pdf_seguro(f"Banco: {DATOS_TRANSFERENCIA['institucion']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_x(19)
+        pdf.cell(92, 6, texto_pdf_seguro(f"Titular: {DATOS_TRANSFERENCIA['beneficiario']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("helvetica", "B", 9.5)
+        pdf.set_x(19)
+        pdf.cell(92, 7, texto_pdf_seguro(f"CLABE: {DATOS_TRANSFERENCIA['clabe']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     else:
-        pdf.set_xy(14, y_totales + 3)
-        pdf.set_font("helvetica", "B", 8.5)
-        pdf.set_text_color(*COLOR_CANELA)
-        pdf.cell(88, 5, "TIP DE ALBI PARA DISFRUTARLO:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_x(14)
-        pdf.set_font("helvetica", "", 8.5)
+        pdf.tarjeta_brutal(14, y_inf, 102, 46, COLOR_ROSA_CLARO)
+        pdf.set_xy(19, y_inf + 5)
+        pdf.set_font("helvetica", "B", 10.5)
         pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        pdf.cell(92, 7, texto_pdf_seguro("TIP DE ALBI PARA DISFRUTARLO"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("helvetica", "", 9.2)
+        pdf.set_x(19)
         pdf.multi_cell(
-            88, 4.8,
-            texto_pdf_seguro("¿Lo guardaste para más tarde? Caliéntalo 12 a 15 segundos en microondas para que el frosting vuelva a quedar cremosito y suave.")
+            92, 5.2,
+            texto_pdf_seguro(
+                "Calienta tu rol 12 a 15 segundos en microondas para revivir su textura esponjosa y recien horneada.\n"
+                "Compartenos tu foto en @querollovhsa!"
+            )
         )
 
-    pdf.set_fill_color(*COLOR_CAFE_OSCURO)
-    pdf.rect(113.5, y_totales + 1.5, 84.5, 42, "F")
-    color_card_total = COLOR_CANELA if estado != "APARTADO" else COLOR_LILA
-    pdf.set_fill_color(*color_card_total)
-    pdf.rect(112, y_totales, 84.5, 42, "FD")
+    bg_tot = COLOR_CANELA if estado != "APARTADO" else COLOR_LILA
+    txt_tot = COLOR_BLANCO if estado != "APARTADO" else COLOR_CAFE_OSCURO
+    pdf.tarjeta_brutal(122, y_inf, 74, 46, bg_tot)
+    pdf.set_xy(126, y_inf + 5)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_text_color(*txt_tot)
+    pdf.cell(66, 6, "TOTAL A PAGAR" if estado == "APARTADO" else "TOTAL PAGADO", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    color_txt_card = COLOR_BLANCO if estado != "APARTADO" else COLOR_CAFE_OSCURO
-    pdf.set_xy(115, y_totales + 4)
+    pdf.set_x(126)
+    pdf.set_font("helvetica", "B", 23)
+    pdf.cell(66, 13, f"${total:,.0f}", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
     pdf.set_font("helvetica", "B", 9)
-    pdf.set_text_color(*color_txt_card)
-    titulo_tot = "TOTAL PAGADO" if estado != "APARTADO" else "TOTAL POR COBRAR"
-    pdf.cell(78.5, 5, titulo_tot, align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    pdf.set_x(115)
-    pdf.set_font("helvetica", "B", 22)
-    pdf.cell(78.5, 13, f"$ {total:,.2f}", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    pdf.set_x(115)
-    pdf.set_font("helvetica", "B", 8.5)
-    if metodo_pago == "Efectivo" and estado == "ACTIVA":
-        pdf.cell(78.5, 5, f"Pagó con: ${pago_con:,.2f}  |  Cambio: ${cambio:,.2f}", align="C")
+    pdf.set_x(126)
+    if metodo_pago == "Efectivo" and estado != "APARTADO":
+        pdf.cell(66, 6, f"Recibido: ${pago_con:,.0f}", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_x(126)
+        pdf.cell(66, 6, f"Cambio: ${cambio:,.0f}", align="C")
     else:
-        pdf.cell(78.5, 5, texto_pdf_seguro(f"Método: {metodo_pago}"), align="C")
+        pdf.cell(66, 8, texto_pdf_seguro(metodo_pago.upper()), align="C")
 
-    y_banner_final = y_totales + 50
-    pdf.set_fill_color(*COLOR_ROSA)
-    pdf.rect(10, y_banner_final, 188, 12, "FD")
-    pdf.set_xy(10, y_banner_final + 2.5)
-    pdf.set_font("helvetica", "B", 11)
-    pdf.set_text_color(*COLOR_BLANCO)
-    pdf.cell(188, 7, texto_pdf_seguro("¡MUCHAS GRACIAS POR TU COMPRA!  •  HECHO CON AMOR EN VILLAHERMOSA"), align="C")
+    # --- PIE DE PÁGINA ---
+    y_pie = min(268, y_inf + 56)
+    pdf.set_xy(14, y_pie)
+    pdf.set_font("helvetica", "B", 12)
+    pdf.set_text_color(*COLOR_ROSA)
+    pdf.cell(182, 7, texto_pdf_seguro("¡GRACIAS POR APOYAR ESTE EMPRENDIMIENTO ARTESANAL!"), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("helvetica", "", 9)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(182, 6, texto_pdf_seguro("Qué Rollo — Mucho rollo, mucho sabor  |  @querollovhsa"), align="C")
 
     return bytes(pdf.output())
 
 
-def generar_pdf_reporte_finanzas(
-    periodo_txt, ingresos, gastos, utilidad, por_cobrar,
-    ticket_prom, piezas_vendidas, ventas_mp_df, sabores_df,
-    gastos_cat_df, piezas_mermadas, perdida_merma
-):
-    pdf = TicketRolesCanela()
+def generar_pdf_inventario(df_inv):
+    pdf = TicketQueRollo()
+    pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
+    pdf.dibujar_fondo_y_encabezado("REPORTE DE BODEGA E INVENTARIO")
 
-    pdf.set_font("helvetica", "B", 14)
+    pdf.set_xy(14, 56)
+    pdf.set_font("helvetica", "B", 11)
     pdf.set_text_color(*COLOR_CAFE_OSCURO)
-    pdf.cell(0, 8, texto_pdf_seguro(f"REPORTE FINANCIERO EJECUTIVO  ({periodo_txt.upper()})"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font("helvetica", "", 9)
-    pdf.cell(0, 5, texto_pdf_seguro(f"Generado el: {datetime.datetime.now().strftime('%d/%m/%Y %H:%M')}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(4)
+    ahora_txt = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    pdf.cell(182, 8, texto_pdf_seguro(f"Corte generado el: {ahora_txt}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(2)
+
+    pdf.set_fill_color(*COLOR_CANELA)
+    pdf.set_text_color(*COLOR_BLANCO)
+    pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+    pdf.set_line_width(0.6)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_x(14)
+    pdf.cell(82, 10, " PRODUCTO / INSUMO", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+    pdf.cell(34, 10, "STOCK", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
+    pdf.cell(24, 10, "UNIDAD", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
+    pdf.cell(42, 10, "CATEGORIA", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
+
+    col_prod_inv = buscar_columna(df_inv, ["Producto"])
+    col_cant_inv = buscar_columna(df_inv, ["Cantidad Actual", "Cantidad"])
+    col_uni_r = buscar_columna(df_inv, ["Unidad"])
+    col_cat_r = buscar_columna(df_inv, ["Categoria"])
+
+    pdf.set_font("helvetica", "", 9.5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    if not df_inv.empty and col_prod_inv and col_cant_inv:
+        for i, (_, r) in enumerate(df_inv.iterrows()):
+            bg = COLOR_BLANCO if i % 2 == 0 else COLOR_ROSA_CLARO
+            pdf.set_fill_color(*bg)
+            pdf.set_x(14)
+            u_txt = r[col_uni_r] if col_uni_r else ""
+            c_txt = r[col_cat_r] if col_cat_r else ""
+            pdf.cell(82, 8.5, texto_pdf_seguro(f" {r[col_prod_inv]}"[:38]), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+            pdf.cell(34, 8.5, texto_pdf_seguro(f"{r[col_cant_inv]}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
+            pdf.cell(24, 8.5, texto_pdf_seguro(f"{u_txt}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
+            pdf.cell(42, 8.5, texto_pdf_seguro(f"{c_txt}"[:20]), 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
+
+    return bytes(pdf.output())
+
+
+def generar_pdf_finanzas(
+    periodo, ingresos, gastos, utilidad, por_cobrar, ticket_prom,
+    unidades_vendidas, piezas_mermadas, ingreso_perdido_merma,
+    desglose_mp, top_sabores
+):
+    pdf = TicketQueRollo()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.dibujar_fondo_y_encabezado(f"REPORTE FINANCIERO - {periodo.upper()}")
+
+    ahora_txt = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    pdf.set_xy(14, 55)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(182, 7, texto_pdf_seguro(f"Periodo analizado: {periodo}   |   Generado: {ahora_txt}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     kpis = [
         ("INGRESOS COBRADOS", f"${ingresos:,.2f}", COLOR_MENTA),
         ("GASTOS REALES", f"${gastos:,.2f}", COLOR_ROSA_CLARO),
-        ("UTILIDAD BRUTA", f"${utilidad:,.2f}", COLOR_LILA),
-    ]
-    x_k = 10
-    y_k = pdf.get_y()
-    for titulo_k, val_k, col_k in kpis:
-        pdf.set_fill_color(*COLOR_CAFE_OSCURO)
-        pdf.rect(x_k + 1.2, y_k + 1.2, 60, 22, "F")
-        pdf.set_fill_color(*col_k)
-        pdf.rect(x_k, y_k, 60, 22, "FD")
-        pdf.set_xy(x_k + 2, y_k + 3)
-        pdf.set_font("helvetica", "B", 8)
-        pdf.set_text_color(*COLOR_CAFE_OSCURO)
-        pdf.cell(56, 5, titulo_k, align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_x(x_k + 2)
-        pdf.set_font("helvetica", "B", 13)
-        pdf.cell(56, 9, val_k, align="C")
-        x_k += 64
-
-    pdf.set_y(y_k + 28)
-
-    kpis2 = [
-        ("POR COBRAR (APARTADOS)", f"${por_cobrar:,.2f}", COLOR_BLANCO),
+        ("UTILIDAD BRUTA", f"${utilidad:,.2f}", COLOR_BLANCO),
+        ("POR COBRAR (APARTADOS)", f"${por_cobrar:,.2f}", COLOR_LILA),
         ("TICKET PROMEDIO", f"${ticket_prom:,.2f}", COLOR_BLANCO),
-        ("ROLES VENDIDOS", f"{int(piezas_vendidas)} pzas", COLOR_BLANCO),
+        ("ROLES VENDIDOS", f"{int(unidades_vendidas)} pzas", COLOR_BLANCO),
     ]
-    x_k = 10
-    y_k2 = pdf.get_y()
-    for titulo_k, val_k, col_k in kpis2:
-        pdf.set_fill_color(*COLOR_CAFE_OSCURO)
-        pdf.rect(x_k + 1.2, y_k2 + 1.2, 60, 20, "F")
-        pdf.set_fill_color(*col_k)
-        pdf.rect(x_k, y_k2, 60, 20, "FD")
-        pdf.set_xy(x_k + 2, y_k2 + 2.5)
-        pdf.set_font("helvetica", "B", 7.5)
+    for i, (titulo_k, val_k, color_k) in enumerate(kpis):
+        col_i = i % 3
+        row_i = i // 3
+        x_k = 14 + col_i * 62
+        y_k = 66 + row_i * 28
+        pdf.tarjeta_brutal(x_k, y_k, 58, 23, color_k, sombra=1.6)
+        pdf.set_xy(x_k + 2, y_k + 3)
+        pdf.set_font("helvetica", "B", 7.8)
         pdf.set_text_color(*COLOR_CAFE_OSCURO)
-        pdf.cell(56, 4.5, titulo_k, align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_x(x_k + 2)
-        pdf.set_font("helvetica", "B", 12)
+        pdf.cell(54, 5, texto_pdf_seguro(titulo_k), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_xy(x_k + 2, y_k + 10)
+        pdf.set_font("helvetica", "B", 13)
         pdf.set_text_color(*COLOR_CANELA)
-        pdf.cell(56, 8, val_k, align="C")
-        x_k += 64
+        pdf.cell(54, 8, texto_pdf_seguro(val_k), align="C")
 
-    pdf.set_y(y_k2 + 26)
-
+    pdf.set_y(126)
+    pdf.set_x(14)
     pdf.set_font("helvetica", "B", 11)
     pdf.set_text_color(*COLOR_CAFE_OSCURO)
-    pdf.cell(0, 7, "1. DESGLOSE DE CAJA POR METODO DE PAGO", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    if not ventas_mp_df.empty:
-        for _, r in ventas_mp_df.iterrows():
-            pdf.set_font("helvetica", "", 10)
-            pdf.cell(120, 6, texto_pdf_seguro(f"  - {r.iloc[0]}"), 0, new_x=XPos.RIGHT, new_y=YPos.TOP)
-            pdf.set_font("helvetica", "B", 10)
-            pdf.cell(60, 6, f"${float(r.iloc[1]):,.2f}", 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R")
-    else:
-        pdf.set_font("helvetica", "I", 9.5)
-        pdf.cell(0, 6, "  Sin ventas cobradas en este periodo.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(182, 8, "CORTE DE CAJA POR METODO DE PAGO", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    pdf.ln(3)
-    pdf.set_font("helvetica", "B", 11)
-    pdf.cell(0, 7, "2. PRODUCTOS Y COMBOS VENDIDOS", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    if not sabores_df.empty:
-        for _, r in sabores_df.iterrows():
-            pdf.set_font("helvetica", "", 10)
-            pdf.cell(120, 6, texto_pdf_seguro(f"  - {r.iloc[0]}"), 0, new_x=XPos.RIGHT, new_y=YPos.TOP)
-            pdf.set_font("helvetica", "B", 10)
-            pdf.cell(60, 6, f"{int(float(r.iloc[1]))} pza(s)", 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R")
-    else:
-        pdf.set_font("helvetica", "I", 9.5)
-        pdf.cell(0, 6, "  Sin registros de productos en este periodo.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_fill_color(*COLOR_CANELA)
+    pdf.set_text_color(*COLOR_BLANCO)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_x(14)
+    pdf.cell(120, 9, " METODO DE PAGO", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+    pdf.cell(62, 9, "MONTO COBRADO", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R", fill=True)
 
-    pdf.ln(3)
-    pdf.set_font("helvetica", "B", 11)
-    pdf.cell(0, 7, "3. GASTOS REALES POR CATEGORIA", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    if not gastos_cat_df.empty:
-        for _, r in gastos_cat_df.iterrows():
-            pdf.set_font("helvetica", "", 10)
-            pdf.cell(120, 6, texto_pdf_seguro(f"  - {r.iloc[0]}"), 0, new_x=XPos.RIGHT, new_y=YPos.TOP)
-            pdf.set_font("helvetica", "B", 10)
-            pdf.cell(60, 6, f"${float(r.iloc[1]):,.2f}", 0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R")
+    pdf.set_font("helvetica", "", 9.5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    if desglose_mp:
+        for i, (mp_nom, mp_val) in enumerate(desglose_mp):
+            pdf.set_fill_color(*(COLOR_BLANCO if i % 2 == 0 else COLOR_ROSA_CLARO))
+            pdf.set_x(14)
+            pdf.cell(120, 8, texto_pdf_seguro(f" {mp_nom}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+            pdf.cell(62, 8, f"${mp_val:,.2f} ", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R", fill=True)
     else:
-        pdf.set_font("helvetica", "I", 9.5)
-        pdf.cell(0, 6, "  Sin gastos mayores a $0 en este periodo.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_x(14)
+        pdf.cell(182, 8, " Sin ventas cobradas en este periodo.", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    pdf.ln(6)
+    pdf.set_x(14)
+    pdf.set_font("helvetica", "B", 11)
+    pdf.cell(182, 8, "RANKING DE PRODUCTOS Y COMBOS VENDIDOS", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    pdf.set_fill_color(*COLOR_ROSA)
+    pdf.set_text_color(*COLOR_BLANCO)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_x(14)
+    pdf.cell(120, 9, " PRODUCTO / COMBO", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+    pdf.cell(62, 9, "UNIDADES / ROLES", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
+
+    pdf.set_font("helvetica", "", 9.5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    if top_sabores:
+        for i, (sab_nom, sab_cant) in enumerate(top_sabores[:12]):
+            pdf.set_fill_color(*(COLOR_BLANCO if i % 2 == 0 else COLOR_ROSA_CLARO))
+            pdf.set_x(14)
+            pdf.cell(120, 8, texto_pdf_seguro(f" {sab_nom}"[:52]), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+            pdf.cell(62, 8, f"{int(sab_cant)}", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
+    else:
+        pdf.set_x(14)
+        pdf.cell(182, 8, " Sin productos vendidos en este periodo.", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     if piezas_mermadas > 0:
-        pdf.ln(4)
-        pdf.set_fill_color(*COLOR_CORAL_SUAVE)
-        pdf.rect(10, pdf.get_y(), 188, 10, "FD")
-        pdf.set_font("helvetica", "B", 9.5)
-        pdf.cell(188, 10, texto_pdf_seguro(f"  Nota de Merma: {int(piezas_mermadas)} rol(es) mermados (${perdida_merma:,.2f} valor venta)."), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(6)
+        pdf.set_x(14)
+        pdf.set_font("helvetica", "B", 10)
+        pdf.set_text_color(*COLOR_ROSA)
+        pdf.cell(
+            182, 8,
+            texto_pdf_seguro(f"Merma registrada: {int(piezas_mermadas)} rol(es) — Ingreso no percibido: ${ingreso_perdido_merma:,.2f}"),
+            new_x=XPos.LMARGIN, new_y=YPos.NEXT
+        )
 
     return bytes(pdf.output())
 
@@ -1076,8 +1103,9 @@ def generar_pdf_reporte_finanzas(
 # ==========================================
 #   4. SIDEBAR, BANNER Y PESTAÑAS
 # ==========================================
-doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas = obtener_recursos()
+doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas, sheet_permisos = obtener_recursos()
 stock_base_global = obtener_stock_base()
+PUEDE_VER_COCINA = tiene_acceso_cocina(st.session_state["user_name"])
 
 with st.sidebar:
     logo_uri_sb = logo_base64()
@@ -1098,7 +1126,8 @@ with st.sidebar:
         "vendedor": "Equipo de Ventas",
     }.get(st.session_state["role"], "Equipo")
     st.caption(f"Rol: **{etiqueta_rol}**")
-    st.metric("🥐 Roles en Bodega Central", stock_base_global)
+    if PUEDE_VER_COCINA:
+        st.metric("🥐 Roles en Bodega Central", stock_base_global)
 
     if st.button("🔄 Actualizar datos", use_container_width=True, help="Limpia la memoria caché y trae los datos más recientes de Google Sheets."):
         st.cache_data.clear()
@@ -1108,75 +1137,62 @@ with st.sidebar:
         st.session_state["role"] = None
         st.session_state["user_name"] = None
         st.session_state.pop("ultimo_ticket", None)
-        st.session_state.pop("carrito_pos", None)
         st.rerun()
 
 render_banner()
 
-nombres_tabs = ["💰 PUNTO DE VENTA", "🤝 ENTREGAS Y CUSTODIA", "📦 INVENTARIO Y COCINA"]
+nombres_tabs = ["💰 PUNTO DE VENTA", "🤝 ENTREGAS Y CUSTODIA"]
+if PUEDE_VER_COCINA:
+    nombres_tabs.append("📦 INVENTARIO Y COCINA")
 if ES_ADMIN:
     nombres_tabs.append("📊 FINANZAS Y RENTABILIDAD")
 
 tabs = st.tabs(nombres_tabs)
 tab_ventas = tabs[0]
 tab_entregas = tabs[1]
-tab_cocina = tabs[2]
-if ES_ADMIN:
-    tab_finanzas = tabs[3]
+idx_tab_next = 2
+tab_cocina = tabs[idx_tab_next] if PUEDE_VER_COCINA else None
+if PUEDE_VER_COCINA:
+    idx_tab_next += 1
+tab_finanzas = tabs[idx_tab_next] if ES_ADMIN else None
 
 
 # ==========================================
 #          PESTAÑA 1: PUNTO DE VENTA
 # ==========================================
 with tab_ventas:
-    if "pos_cliente" not in st.session_state:
+    if st.session_state.pop("reset_pos_flag", False):
         st.session_state["pos_cliente"] = ""
-    if "pos_wa" not in st.session_state:
         st.session_state["pos_wa"] = ""
-    if "pos_tipo_venta" not in st.session_state:
-        st.session_state["pos_tipo_venta"] = "🥐 Rol Individual ($55)"
-    if "pos_sabor" not in st.session_state:
-        st.session_state["pos_sabor"] = SABORES_MENU[0]
-    if "pos_cafe" not in st.session_state:
-        st.session_state["pos_cafe"] = SABORES_CAFE[0]
-    if "pos_cantidad" not in st.session_state:
-        st.session_state["pos_cantidad"] = 1
-    if "pos_metodo" not in st.session_state:
         st.session_state["pos_metodo"] = "Efectivo"
-    if "pos_estado" not in st.session_state:
         st.session_state["pos_estado"] = "ACTIVA"
-    if "pos_pago_con" not in st.session_state:
-        st.session_state["pos_pago_con"] = int(PRECIO_PIEZA_DEFAULT)
-    if "pos_transf_ok" not in st.session_state:
+        st.session_state["pos_pago_con"] = 0
         st.session_state["pos_transf_ok"] = False
-    if "carrito_pos" not in st.session_state:
-        st.session_state["carrito_pos"] = []
+        st.session_state["pos_tipo_pedido"] = "⚡ Venta Inmediata (De mi stock en mano)"
+        for s in SABORES_MENU:
+            st.session_state[f"qty_rol_{s}"] = 0
+        for cf in SABORES_CAFE:
+            st.session_state[f"qty_cafe_{cf}"] = 0
+        st.session_state["qty_combos"] = 0
+        st.session_state["combo_rol_sel"] = SABORES_MENU[0]
+        st.session_state["combo_cafe_sel"] = SABORES_CAFE[0]
 
-    def limpiar_campos_pos():
-        st.session_state["pos_cliente"] = ""
-        st.session_state["pos_wa"] = ""
-        st.session_state["pos_tipo_venta"] = "🥐 Rol Individual ($55)"
-        st.session_state["pos_sabor"] = SABORES_MENU[0]
-        st.session_state["pos_cafe"] = SABORES_CAFE[0]
-        st.session_state["pos_cantidad"] = 1
-        st.session_state["pos_precio_unit"] = int(PRECIO_PIEZA_DEFAULT)
-        st.session_state["pos_metodo"] = "Efectivo"
-        st.session_state["pos_estado"] = "ACTIVA"
-        st.session_state["pos_pago_con"] = int(PRECIO_PIEZA_DEFAULT)
-        st.session_state["pos_transf_ok"] = False
-        st.session_state["carrito_pos"] = []
+    if "pos_pago_con" not in st.session_state:
+        st.session_state["pos_pago_con"] = 0
+
+    def solicitar_limpieza_pos():
+        st.session_state["reset_pos_flag"] = True
 
     h_col1, h_col2 = st.columns([8, 1])
     h_col1.subheader(f"💰 Punto de Venta — Atiende: {st.session_state['user_name']}")
     with h_col2:
         boton_info(
-            "¿Cómo cobrar varios sabores juntos?",
-            "1. Selecciona el sabor/combo y cantidad, y presiona '➕ AGREGAR AL PEDIDO' (o cobra directo si es un solo producto).\n"
-            "2. Puedes mezclar roles distintos, combos Rol+Café ($95) y cafés solos ($55) en un mismo ticket.\n"
-            "3. La venta queda firmada con tu usuario y se descuenta de tu custodia automáticamente."
+            "Cobro rápido de múltiples productos y pedidos anticipados",
+            "• Pon directamente la cantidad (0, 1, 2...) junto a cada sabor de rol, combo o café que pida el cliente y cobra todo junto.\n"
+            "• Venta Inmediata: Solo permite vender los roles que ya confirmaste en tu custodia.\n"
+            "• Pedido Anticipado a Cocina: Si un cliente te encarga roles para otro día y no los tienes en mano, envíalo directo a Producción para que Nelly o Juan Ángel lo aprueben."
         )
 
-    # Semáforo de stock en bodega y custodia propia
     df_ent_live = obtener_df("Entregas")
     custodia_live = calcular_custodia_equipo(df_ent_live)
     mi_custodia = custodia_live.get(st.session_state["user_name"], {})
@@ -1185,27 +1201,23 @@ with tab_ventas:
 
     b_col1, b_col2 = st.columns(2)
     with b_col1:
-        if stock_base_global == 0:
-            color_sem, txt_sem = "#FFADAD", "🔴 BODEGA CENTRAL: 0 roles"
-        elif stock_base_global <= 6:
-            color_sem, txt_sem = "#FFD6A5", f"🟠 BODEGA CENTRAL: {stock_base_global} roles"
-        else:
-            color_sem, txt_sem = "#CAFFBF", f"🟢 BODEGA CENTRAL: {stock_base_global} roles"
-        st.markdown(f"<div class='qr-badge' style='background:{color_sem};'>{txt_sem}</div>", unsafe_allow_html=True)
-
-    with b_col2:
         st.markdown(
-            f"<div class='qr-badge' style='background:{HEX_LILA};'>🎒 TU CUSTODIA EN MANO: {mis_roles_en_mano} roles</div>",
+            f"<div class='qr-badge' style='background:{HEX_LILA};'>🎒 DISPONIBLES EN TU MANO: {mis_roles_en_mano} roles</div>",
             unsafe_allow_html=True,
         )
+    with b_col2:
+        if PUEDE_VER_COCINA:
+            color_sem = "#CAFFBF" if stock_base_global > 6 else ("#FFD6A5" if stock_base_global > 0 else "#FFADAD")
+            st.markdown(f"<div class='qr-badge' style='background:{color_sem};'>🏭 BODEGA CENTRAL: {stock_base_global} roles</div>", unsafe_allow_html=True)
+        else:
+            st.markdown(f"<div class='qr-badge' style='background:#CAFFBF;'>💵 TU EFECTIVO POR ENTREGAR: ${mi_custodia.get('efectivo_pendiente', 0.0):,.0f}</div>", unsafe_allow_html=True)
 
     if mis_pendientes_aceptar > 0:
         st.warning(
             f"📦 Tienes **{mis_pendientes_aceptar} role(s)** enviados por Producción pendientes de aceptar. "
-            f"Ve a la pestaña **🤝 ENTREGAS Y CUSTODIA** para confirmar que los recibiste."
+            f"Ve a **🤝 ENTREGAS Y CUSTODIA** para confirmar que los recibiste antes de venderlos."
         )
 
-    # Ticket recién generado
     if st.session_state.get("ultimo_ticket"):
         tk = st.session_state["ultimo_ticket"]
         st.success(tk["msg"])
@@ -1226,122 +1238,91 @@ with tab_ventas:
             st.session_state.pop("ultimo_ticket", None)
             st.rerun()
 
-    col_izq, col_der = st.columns([1.25, 1])
+    col_izq, col_der = st.columns([1.3, 1])
     with col_izq:
-        c_cli, c_wa = st.columns(2)
-        cliente_input = c_cli.text_input(
-            "👤 Nombre del Cliente",
-            placeholder="Ej. Andrea o Mostrador",
-            key="pos_cliente",
-        )
-        telefono_wa_input = c_wa.text_input(
-            "📱 WhatsApp (Opcional)",
-            placeholder="Ej. 9931234567",
-            key="pos_wa",
-        )
-
-        tipo_venta = st.radio(
-            "🍽️ ¿Qué vas a agregar?",
-            ["🥐 Rol Individual ($55)", "☕ Promo: 1 Rol + 1 Café ($95)", "🥤 Café Individual ($55)"],
+        tipo_pedido_pos = st.radio(
+            "📌 Modalidad del Pedido:",
+            ["⚡ Venta Inmediata (De mi stock en mano)", "📅 Pedido Anticipado a Cocina (Para entregar otro día)"],
             horizontal=True,
-            key="pos_tipo_venta",
+            key="pos_tipo_pedido",
         )
+        es_pedido_anticipado = tipo_pedido_pos.startswith("📅")
 
-        if tipo_venta != st.session_state.get("ultimo_tipo_venta"):
-            st.session_state["ultimo_tipo_venta"] = tipo_venta
-            if tipo_venta == "🥐 Rol Individual ($55)":
-                st.session_state["pos_precio_unit"] = int(PRECIO_PIEZA_DEFAULT)
-            elif tipo_venta == "☕ Promo: 1 Rol + 1 Café ($95)":
-                st.session_state["pos_precio_unit"] = int(PRECIO_PROMO_COMBO)
-            else:
-                st.session_state["pos_precio_unit"] = int(PRECIO_CAFE_INDIVIDUAL)
+        c_cli, c_wa = st.columns(2)
+        cliente_input = c_cli.text_input("👤 Nombre del Cliente", placeholder="Ej. Andrea o Mostrador", key="pos_cliente")
+        telefono_wa_input = c_wa.text_input("📱 WhatsApp (Opcional)", placeholder="Ej. 9931234567", key="pos_wa")
 
-        if tipo_venta == "🥐 Rol Individual ($55)":
-            sabor_rol_sel = st.selectbox("🥐 Sabor del Rol", SABORES_MENU, key="pos_sabor")
-            etiqueta_item_actual = sabor_rol_sel
-            roles_unit_actual = 1
-        elif tipo_venta == "☕ Promo: 1 Rol + 1 Café ($95)":
-            c_r, c_cf = st.columns(2)
-            sabor_rol_sel = c_r.selectbox("🥐 Sabor del Rol", SABORES_MENU, key="pos_sabor")
-            sabor_cafe_sel = c_cf.selectbox("☕ Sabor del Café", SABORES_CAFE, key="pos_cafe")
-            etiqueta_item_actual = f"Promo ({sabor_rol_sel} + {sabor_cafe_sel})"
-            roles_unit_actual = 1
+        if es_pedido_anticipado:
+            fecha_entrega_encargo = st.text_input("🗓️ Fecha y hora en que lo quiere el cliente:", placeholder="Ej. Mañana lunes 11:00 am")
         else:
-            sabor_cafe_sel = st.selectbox("☕ Sabor del Café", SABORES_CAFE, key="pos_cafe")
-            etiqueta_item_actual = sabor_cafe_sel
-            roles_unit_actual = 0
+            fecha_entrega_encargo = ""
 
-        c_cant, c_prec = st.columns(2)
-        cantidad_input = c_cant.number_input("Cantidad", min_value=1, step=1, key="pos_cantidad")
-        if "pos_precio_unit" not in st.session_state:
-            st.session_state["pos_precio_unit"] = int(PRECIO_PIEZA_DEFAULT)
-        precio_unitario_input = c_prec.number_input(
-            "Precio unitario ($)",
-            min_value=0,
-            step=5,
-            key="pos_precio_unit",
-        )
+        # --- SELECTOR RÁPIDO MULTI-ARTÍCULO SIN CARRITO ---
+        st.markdown("#### 🥐 1. Roles Individuales ($55 c/u)")
+        cols_roles = st.columns(2)
+        items_a_cobrar = []
+        for idx_r, sab in enumerate(SABORES_MENU):
+            with (cols_roles[0] if idx_r % 2 == 0 else cols_roles[1]):
+                q_r = st.number_input(sab.replace("Rol ", ""), min_value=0, step=1, key=f"qty_rol_{sab}")
+                if q_r > 0:
+                    items_a_cobrar.append({
+                        "desc": sab,
+                        "cant": int(q_r),
+                        "precio_unit": PRECIO_PIEZA_DEFAULT,
+                        "subtotal": float(q_r * PRECIO_PIEZA_DEFAULT),
+                        "roles": int(q_r),
+                    })
 
-        if st.button("➕ AGREGAR AL PEDIDO (CARRITO)", use_container_width=True):
-            st.session_state["carrito_pos"].append({
-                "desc": etiqueta_item_actual,
-                "cant": int(cantidad_input),
-                "precio_unit": float(precio_unitario_input),
-                "subtotal": float(cantidad_input * precio_unitario_input),
-                "roles": int(cantidad_input * roles_unit_actual),
-            })
-            st.session_state["pos_cantidad"] = 1
-            st.rerun()
+        with st.expander("☕ 2. Promo Rol + Café ($95) y Cafés Individuales ($55)", expanded=False):
+            st.markdown("**Promo Combo: 1 Rol + 1 Café ($95)**")
+            cc1, cc2, cc3 = st.columns([1.3, 1.3, 0.9])
+            c_rol_sel = cc1.selectbox("Rol del combo", SABORES_MENU, key="combo_rol_sel")
+            c_cafe_sel = cc2.selectbox("Café del combo", SABORES_CAFE, key="combo_cafe_sel")
+            q_combo = cc3.number_input("Combos", min_value=0, step=1, key="qty_combos")
+            if q_combo > 0:
+                items_a_cobrar.append({
+                    "desc": f"Promo ({c_rol_sel} + {c_cafe_sel})",
+                    "cant": int(q_combo),
+                    "precio_unit": PRECIO_PROMO_COMBO,
+                    "subtotal": float(q_combo * PRECIO_PROMO_COMBO),
+                    "roles": int(q_combo),
+                })
 
-        # Mostrar carrito si tiene productos agregados
-        if st.session_state["carrito_pos"]:
-            st.markdown("#### 🛒 Productos en este pedido:")
-            for idx_item, item in enumerate(st.session_state["carrito_pos"]):
-                ci1, ci2, ci3 = st.columns([3.5, 1.2, 0.7])
-                ci1.write(f"**{item['cant']}x** {item['desc']}")
-                ci2.write(f"**${int(round(item['subtotal'])):,}**")
-                if ci3.button("🗑️", key=f"del_item_{idx_item}"):
-                    st.session_state["carrito_pos"].pop(idx_item)
-                    st.rerun()
+            st.divider()
+            st.markdown("**Cafés Individuales ($55 c/u)**")
+            cols_cafes = st.columns(2)
+            for idx_cf, cf in enumerate(SABORES_CAFE):
+                with (cols_cafes[0] if idx_cf % 2 == 0 else cols_cafes[1]):
+                    q_cf = st.number_input(cf.replace("Café ", ""), min_value=0, step=1, key=f"qty_cafe_{cf}")
+                    if q_cf > 0:
+                        items_a_cobrar.append({
+                            "desc": cf,
+                            "cant": int(q_cf),
+                            "precio_unit": PRECIO_CAFE_INDIVIDUAL,
+                            "subtotal": float(q_cf * PRECIO_CAFE_INDIVIDUAL),
+                            "roles": 0,
+                        })
 
-        c_mp, c_est = st.columns(2)
-        metodo_pago = c_mp.selectbox(
-            "💳 Método de Pago",
-            ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"],
-            key="pos_metodo",
-        )
-        estado_pedido = c_est.selectbox(
-            "📌 Estado del Pedido",
-            ["ACTIVA", "APARTADO"],
-            key="pos_estado",
-        )
-
-    # Determinar ítems finales a cobrar (si el carrito está vacío, cobra lo seleccionado arriba directamente)
-    if st.session_state["carrito_pos"]:
-        items_a_cobrar = list(st.session_state["carrito_pos"])
-    else:
-        items_a_cobrar = [{
-            "desc": etiqueta_item_actual,
-            "cant": int(cantidad_input),
-            "precio_unit": float(precio_unitario_input),
-            "subtotal": float(cantidad_input * precio_unitario_input),
-            "roles": int(cantidad_input * roles_unit_actual),
-        }]
+        if not es_pedido_anticipado:
+            c_mp, c_est = st.columns(2)
+            metodo_pago = c_mp.selectbox("💳 Método de Pago", ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"], key="pos_metodo")
+            estado_pedido = c_est.selectbox("📌 Estado del Pedido", ["ACTIVA", "APARTADO"], key="pos_estado")
+        else:
+            metodo_pago = st.selectbox("💳 Método de Pago (si deja anticipo o apartado)", ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"], key="pos_metodo")
+            estado_pedido = "APARTADO"
 
     total_venta = sum(it["subtotal"] for it in items_a_cobrar)
     unidades_roles_descontar = sum(it["roles"] for it in items_a_cobrar)
     total_articulos = sum(it["cant"] for it in items_a_cobrar)
-    resumen_productos_str = " + ".join(f"{it['cant']}x {it['desc']}" for it in items_a_cobrar)
+    resumen_productos_str = " + ".join(f"{it['cant']}x {it['desc']}" for it in items_a_cobrar) if items_a_cobrar else "Selecciona productos"
 
     estado_real_guardar = estado_pedido
-    if metodo_pago == "Transferencia":
+    if metodo_pago == "Transferencia" and not es_pedido_anticipado:
         with col_izq:
             st.markdown(
                 f"""
                 <div class="qr-transfer-card">
-                    <div style="font-weight:900; color:{HEX_ROSA}; margin-bottom:6px;">
-                        📲 DATOS PARA TRANSFERENCIA
-                    </div>
+                    <div style="font-weight:900; color:{HEX_ROSA}; margin-bottom:6px;">📲 DATOS PARA TRANSFERENCIA</div>
                     <div><b>Beneficiario:</b> {DATOS_TRANSFERENCIA['beneficiario']}</div>
                     <div><b>Institución:</b> {DATOS_TRANSFERENCIA['institucion']}</div>
                     <div><b>CLABE:</b> <code>{DATOS_TRANSFERENCIA['clabe']}</code></div>
@@ -1349,38 +1330,27 @@ with tab_ventas:
                 """,
                 unsafe_allow_html=True,
             )
-            st.caption("📋 Copia rápida de CLABE:")
             st.code(DATOS_TRANSFERENCIA["clabe"], language=None)
-
             qr_uri = qr_base64()
             if qr_uri:
                 st.markdown(
                     f"""
                     <div style="text-align:center; margin:8px 0;">
-                        <img src="{qr_uri}" style="max-width:210px; border:3px solid {HEX_CAFE};
-                             border-radius:14px; box-shadow:4px 4px 0px {HEX_CAFE};">
-                        <div style="font-size:0.8rem; font-weight:700; margin-top:4px;">
-                            Escanea el QR para transferir al instante
-                        </div>
+                        <img src="{qr_uri}" style="max-width:200px; border:3px solid {HEX_CAFE}; border-radius:14px; box-shadow:4px 4px 0px {HEX_CAFE};">
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-
-            transferencia_confirmada = st.checkbox(
-                "✅ Ya verifiqué que cayó la transferencia / vi el comprobante",
-                key="pos_transf_ok",
-            )
+            transferencia_confirmada = st.checkbox("✅ Ya verifiqué que cayó la transferencia", key="pos_transf_ok")
             if not transferencia_confirmada:
                 estado_real_guardar = "APARTADO"
-                st.warning("⏳ Sin confirmar el depósito, se guardará como **APARTADO (Por Cobrar)**.")
 
     precio_promedio = total_venta / total_articulos if total_articulos > 0 else 0.0
 
     with col_der:
-        bg_total = HEX_CANELA if estado_real_guardar == "ACTIVA" else HEX_LILA
-        txt_total = "#FFFFFF" if estado_real_guardar == "ACTIVA" else HEX_CAFE
-        etiqueta_total = "TOTAL A COBRAR" if estado_real_guardar == "ACTIVA" else "TOTAL APARTADO (POR COBRAR)"
+        bg_total = HEX_CANELA if (estado_real_guardar == "ACTIVA" and not es_pedido_anticipado) else HEX_LILA
+        txt_total = "#FFFFFF" if (estado_real_guardar == "ACTIVA" and not es_pedido_anticipado) else HEX_CAFE
+        etiqueta_total = "PEDIDO ANTICIPADO A COCINA" if es_pedido_anticipado else ("TOTAL A COBRAR" if estado_real_guardar == "ACTIVA" else "TOTAL APARTADO")
 
         st.markdown(
             f"""
@@ -1388,17 +1358,22 @@ with tab_ventas:
                 <div style="font-size:0.9rem; font-weight:800; letter-spacing:1px;">{etiqueta_total}</div>
                 <div style="font-size:2.6rem; font-weight:900; line-height:1.15;">${int(round(total_venta)):,}</div>
                 <div style="font-size:0.85rem; font-weight:700; margin-top:4px;">
-                    {resumen_productos_str[:65]} • {metodo_pago}
+                    {resumen_productos_str[:75]}
                 </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-        pago_con = total_venta if estado_real_guardar == "ACTIVA" else 0.0
+        if items_a_cobrar:
+            st.markdown("**Resumen del pedido:**")
+            for it in items_a_cobrar:
+                st.write(f"- **{it['cant']}x** {it['desc']} = **${int(round(it['subtotal'])):,}**")
+
+        pago_con = total_venta if (estado_real_guardar == "ACTIVA" and not es_pedido_anticipado) else 0.0
         cambio = 0.0
 
-        if metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA":
+        if not es_pedido_anticipado and metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA" and total_venta > 0:
             total_int = int(round(total_venta))
             if st.session_state["pos_pago_con"] < total_int:
                 st.session_state["pos_pago_con"] = total_int
@@ -1414,14 +1389,7 @@ with tab_ventas:
             if qb4.button("$500", use_container_width=True):
                 st.session_state["pos_pago_con"] = max(500, total_int)
 
-            pago_con = float(
-                st.number_input(
-                    "💵 El cliente paga con ($):",
-                    min_value=total_int,
-                    step=10,
-                    key="pos_pago_con",
-                )
-            )
+            pago_con = float(st.number_input("💵 El cliente paga con ($):", min_value=total_int, step=10, key="pos_pago_con"))
             cambio = pago_con - total_venta
             st.markdown(
                 f"""
@@ -1432,83 +1400,108 @@ with tab_ventas:
                 """,
                 unsafe_allow_html=True,
             )
-        elif estado_real_guardar == "APARTADO":
-            st.info("📌 Se apartará del stock y aparecerá en **Por Cobrar** hasta que confirmes el pago.")
 
-        if st.button("✅ REGISTRAR VENTA / PEDIDO", type="primary", use_container_width=True):
-            if unidades_roles_descontar > stock_base_global:
-                st.error(f"❌ Stock insuficiente en Bodega Central: necesitas {unidades_roles_descontar} rol(es) y hay {stock_base_global}.")
-            else:
-                ahora = datetime.datetime.now()
-                semana_txt = f"Semana {ahora.isocalendar()[1]}"
-                folio = ahora.strftime("%Y%m%d%H%M%S")
-                fecha_completa = ahora.strftime("%d/%m/%Y %H:%M:%S")
-                nuevo_stock = stock_base_global - unidades_roles_descontar
-                vendedor_actual = st.session_state["user_name"]
+        if es_pedido_anticipado:
+            st.info("📅 Este pedido se enviará a **Cocina / Producción** como solicitud pendiente para que Nelly o Juan Ángel lo acepten y preparen.")
+            if st.button("📨 ENVIAR PEDIDO ANTICIPADO A COCINA", type="primary", use_container_width=True):
+                if not items_a_cobrar:
+                    st.error("Selecciona al menos 1 producto.")
+                elif not cliente_input.strip():
+                    st.error("Escribe el nombre del cliente para identificar el encargo.")
+                else:
+                    registrar_entrega_custodia(
+                        sheet_entregas,
+                        tipo="PEDIDO_ANTICIPADO",
+                        entrega_de=st.session_state["user_name"],
+                        recibe_a="Nelly Alba (Producción)",
+                        cant_roles=unidades_roles_descontar,
+                        detalle_sabores=resumen_productos_str,
+                        estado="PENDIENTE_COCINA",
+                        monto_efectivo=total_venta,
+                        notas=f"Cliente: {cliente_input.strip()} | Entrega: {fecha_entrega_encargo or 'Por confirmar'}",
+                    )
+                    solicitar_limpieza_pos()
+                    st.cache_data.clear()
+                    st.success("✅ Pedido anticipado enviado a Cocina. Nelly y Juan Ángel ya pueden verlo y aprobarlo.")
+                    st.rerun()
+        else:
+            if st.button("✅ REGISTRAR VENTA / PEDIDO", type="primary", use_container_width=True):
+                if not items_a_cobrar:
+                    st.error("Selecciona al menos 1 producto antes de cobrar.")
+                elif unidades_roles_descontar > mis_roles_en_mano:
+                    st.error(
+                        f"🚫 No puedes vender {unidades_roles_descontar} rol(es) porque solo tienes **{mis_roles_en_mano} confirmado(s)** en tu custodia. "
+                        f"Si tienes entregas pendientes de aceptar, confírmalas primero en **🤝 ENTREGAS Y CUSTODIA**, o regístralo como **Pedido Anticipado a Cocina**."
+                    )
+                elif unidades_roles_descontar > stock_base_global:
+                    st.error(f"❌ Stock insuficiente en Bodega Central ({stock_base_global} pzas).")
+                else:
+                    ahora = datetime.datetime.now()
+                    semana_txt = f"Semana {ahora.isocalendar()[1]}"
+                    folio = ahora.strftime("%Y%m%d%H%M%S")
+                    fecha_completa = ahora.strftime("%d/%m/%Y %H:%M:%S")
+                    nuevo_stock = stock_base_global - unidades_roles_descontar
+                    vendedor_actual = st.session_state["user_name"]
 
-                if sheet_v and sheet_inv:
-                    try:
-                        if unidades_roles_descontar > 0:
-                            cel_base = sheet_inv.find(PRODUCTO_BASE)
-                            sheet_inv.update_cell(cel_base.row, 2, nuevo_stock)
+                    if sheet_v and sheet_inv:
+                        try:
+                            if unidades_roles_descontar > 0:
+                                cel_base = sheet_inv.find(PRODUCTO_BASE)
+                                sheet_inv.update_cell(cel_base.row, 2, nuevo_stock)
 
-                        # Guardamos folio con comilla simple para que Google Sheets nunca lo pase a notación científica
-                        sheet_v.append_row([
-                            f"'{folio}",
-                            semana_txt,
-                            fecha_completa,
-                            cliente_input.strip() if cliente_input.strip() else "Mostrador",
-                            unidades_roles_descontar,
-                            total_venta,
-                            round(precio_promedio, 2),
-                            nuevo_stock,
-                            metodo_pago,
-                            pago_con,
-                            estado_real_guardar,
-                            resumen_productos_str,
-                            vendedor_actual,
-                        ])
+                            sheet_v.append_row([
+                                f"'{folio}",
+                                semana_txt,
+                                fecha_completa,
+                                cliente_input.strip() if cliente_input.strip() else "Mostrador",
+                                unidades_roles_descontar,
+                                total_venta,
+                                round(precio_promedio, 2),
+                                nuevo_stock,
+                                metodo_pago,
+                                pago_con,
+                                estado_real_guardar,
+                                resumen_productos_str,
+                                vendedor_actual,
+                            ])
 
-                        # Actualizar custodia automática del vendedor
-                        if sheet_entregas and (unidades_roles_descontar > 0 or (metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA")):
-                            efectivo_cobrado = total_venta if (metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA") else 0.0
-                            registrar_entrega_custodia(
-                                sheet_entregas,
-                                tipo="VENTA_VENDEDOR",
-                                entrega_de=vendedor_actual,
-                                recibe_a=cliente_input.strip() if cliente_input.strip() else "Mostrador",
-                                cant_roles=unidades_roles_descontar,
-                                detalle_sabores=resumen_productos_str,
-                                estado="CONFIRMADA",
-                                monto_efectivo=efectivo_cobrado,
-                                notas=f"Folio #{folio} ({metodo_pago})",
+                            if sheet_entregas and (unidades_roles_descontar > 0 or (metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA")):
+                                efectivo_cobrado = total_venta if (metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA") else 0.0
+                                registrar_entrega_custodia(
+                                    sheet_entregas,
+                                    tipo="VENTA_VENDEDOR",
+                                    entrega_de=vendedor_actual,
+                                    recibe_a=cliente_input.strip() if cliente_input.strip() else "Mostrador",
+                                    cant_roles=unidades_roles_descontar,
+                                    detalle_sabores=resumen_productos_str,
+                                    estado="CONFIRMADA",
+                                    monto_efectivo=efectivo_cobrado,
+                                    notas=f"Folio #{folio} ({metodo_pago})",
+                                )
+
+                            pdf_bytes = generar_pdf_ticket(
+                                folio, semana_txt, fecha_completa, cliente_input,
+                                total_articulos, total_venta, precio_promedio,
+                                metodo_pago, pago_con, cambio, estado_real_guardar,
+                                resumen_productos_str, items_lista=items_a_cobrar, atendio=vendedor_actual
                             )
+                            wa_link = construir_link_whatsapp(
+                                telefono_wa_input, folio, cliente_input,
+                                total_venta, metodo_pago, estado_real_guardar, resumen_productos_str
+                            )
+                            st.session_state["ultimo_ticket"] = {
+                                "folio": folio,
+                                "pdf": pdf_bytes,
+                                "wa_url": wa_link,
+                                "msg": f"✅ Registro #{folio} por **{vendedor_actual}** guardado como **{estado_real_guardar}**.",
+                            }
+                            solicitar_limpieza_pos()
+                            st.cache_data.clear()
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"❌ Error escribiendo en Google Sheets: {e}")
 
-                        pdf_bytes = generar_pdf_ticket(
-                            folio, semana_txt, fecha_completa, cliente_input,
-                            total_articulos, total_venta, precio_promedio,
-                            metodo_pago, pago_con, cambio, estado_real_guardar,
-                            resumen_productos_str, items_lista=items_a_cobrar, atendio=vendedor_actual
-                        )
-                        wa_link = construir_link_whatsapp(
-                            telefono_wa_input, folio, cliente_input,
-                            total_venta, metodo_pago, estado_real_guardar, resumen_productos_str
-                        )
-                        st.session_state["ultimo_ticket"] = {
-                            "folio": folio,
-                            "pdf": pdf_bytes,
-                            "wa_url": wa_link,
-                            "msg": f"✅ Registro #{folio} por **{vendedor_actual}** guardado como **{estado_real_guardar}**. Stock bodega: **{nuevo_stock} pzas**.",
-                        }
-                        limpiar_campos_pos()
-                        st.cache_data.clear()
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"❌ Error escribiendo en Google Sheets: {e}")
-
-        if st.button("🧹 LIMPIAR CAMPOS", use_container_width=True):
-            limpiar_campos_pos()
-            st.rerun()
+        st.button("🧹 LIMPIAR CAMPOS", on_click=solicitar_limpieza_pos, use_container_width=True)
 
     # --- GESTIÓN DE ÚLTIMO REGISTRO ---
     st.divider()
@@ -1517,7 +1510,8 @@ with tab_ventas:
     with g_h2:
         boton_info(
             "Gestión rápida del último pedido",
-            "Permite confirmar un APARTADO como PAGADO en 1 clic o cancelar la última venta devolviendo los roles al stock."
+            "Si te equivocaste al cobrar, aquí puedes cancelar la última venta y el sistema devuelve los roles al stock y a tu custodia. "
+            "Si fue un APARTADO, puedes marcarlo como PAGADO aquí mismo."
         )
 
     todos_vals = obtener_ventas_historial()
@@ -1529,7 +1523,7 @@ with tab_ventas:
 
         estado_ultima = str(ultima_fila[10]).strip().upper()
         producto_ultima = ultima_fila[11] if ultima_fila[11] else "Rol Clásico"
-        vendedor_ultima = ultima_fila[12] if ultima_fila[12] else "Sin registro"
+        vendedor_ultima = ultima_fila[12] if ultima_fila[12] else "Sin firma"
 
         if estado_ultima != "CANCELADO":
             try:
@@ -1537,12 +1531,11 @@ with tab_ventas:
                 c_cancel = ultima_fila[3]
                 cant_cancel = int(float(str(ultima_fila[4]).replace(",", "") or 0))
                 tot_ultima = float(str(ultima_fila[5]).replace("$", "").replace(",", "")) if ultima_fila[5] else 0.0
-                mp_ultima = str(ultima_fila[8]).strip()
 
                 st.warning(
-                    f"Último registro: **Folio #{f_cancel}** | Estado: **{estado_ultima or 'ACTIVA'}** | "
-                    f"Cliente: **{c_cancel}** | {producto_ultima} | Total: **${int(round(tot_ultima)):,}** | "
-                    f"Registró: **{vendedor_ultima}**"
+                    f"Último registro: **Folio #{f_cancel}** | Atendió: **{vendedor_ultima}** | "
+                    f"Estado: **{estado_ultima or 'ACTIVA'}** | Cliente: **{c_cancel}** | "
+                    f"{producto_ultima} | Total: **${tot_ultima:,.0f}**"
                 )
 
                 col_acc1, col_acc2 = st.columns(2)
@@ -1551,31 +1544,19 @@ with tab_ventas:
                         with st.spinner("Actualizando a PAGADO..."):
                             sheet_v.update_cell(ultima_fila_idx, 10, tot_ultima)
                             sheet_v.update_cell(ultima_fila_idx, 11, "ACTIVA")
-                            if mp_ultima == "Efectivo" and sheet_entregas and vendedor_ultima in EQUIPO_QUERROLLO:
-                                registrar_entrega_custodia(
-                                    sheet_entregas,
-                                    tipo="VENTA_VENDEDOR",
-                                    entrega_de=vendedor_ultima,
-                                    recibe_a=c_cancel,
-                                    cant_roles=0,
-                                    detalle_sabores="Cobro de apartado en efectivo",
-                                    estado="CONFIRMADA",
-                                    monto_efectivo=tot_ultima,
-                                    notas=f"Cobro apartado #{f_cancel}",
-                                )
                             st.cache_data.clear()
                             st.rerun()
 
-                # Solo Admin, Producción o el mismo vendedor que registró puede cancelar
-                puede_cancelar = ES_PRODUCCION or (vendedor_ultima == st.session_state["user_name"])
-                if puede_cancelar and col_acc2.button("🚫 CANCELAR Y DEVOLVER STOCK", use_container_width=True):
+                if col_acc2.button("🚫 CANCELAR Y DEVOLVER STOCK", use_container_width=True):
                     with st.spinner("Cancelando y devolviendo piezas..."):
                         sheet_v.update_cell(ultima_fila_idx, 11, "CANCELADO")
                         if cant_cancel > 0:
-                            ajustar_stock_hoja(
-                                sheet_inv, PRODUCTO_BASE, cant_cancel,
-                                unidad="pza", categoria="Producto Terminado"
-                            )
+                            ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, cant_cancel, unidad="pza", categoria="Producto Terminado")
+                        if sheet_entregas:
+                            vals_ent_c = sheet_entregas.get_all_values()
+                            for r_ec, fila_ec in enumerate(vals_ent_c[1:], start=2):
+                                if len(fila_ec) >= 10 and f"#{f_cancel}" in str(fila_ec[9]):
+                                    sheet_entregas.update_cell(r_ec, 8, "CANCELADA")
                         st.cache_data.clear()
                         st.rerun()
             except Exception as e:
@@ -1589,20 +1570,20 @@ with tab_ventas:
 # ==========================================
 with tab_entregas:
     e_h1, e_h2 = st.columns([8, 1])
-    e_h1.subheader("🤝 Requisiciones, Custodia de Roles y Corte por Vendedor")
+    e_h1.subheader("🤝 Requisiciones, Custodia, Cortesías y Pedidos Anticipados")
     with e_h2:
         boton_info(
-            "¿Cómo evita discrepancias este módulo?",
-            "1. Solo Nelly Alba (Producción) y Juan Ángel (Admin) pueden registrar entregas de cocina hacia un vendedor.\n"
-            "2. El vendedor debe presionar 'Confirmar que recibí los roles' para que quede firmado de conformidad.\n"
-            "3. Cada venta que registra el vendedor se descuenta automáticamente de su saldo en mano y suma a su efectivo por entregar."
+            "¿Cómo funciona este módulo?",
+            "1. Juan Ángel y Nelly pueden entregar roles a cualquier integrante (incluida Nelly).\n"
+            "2. Cada vendedor confirma recepción, y aquí mismo puede registrar cortesías/degustaciones, devoluciones o merma en ruta.\n"
+            "3. Aquí también llegan los Pedidos Anticipados para que Cocina los apruebe o rechace."
         )
 
     df_ent = obtener_df("Entregas")
     custodia_map = calcular_custodia_equipo(df_ent)
-
-    # --- BANDEJA DE ACUSE DE RECIBO PARA EL USUARIO ACTUAL ---
     usuario_actual = st.session_state["user_name"]
+
+    # --- BANDEJA 1: ACUSE DE RECIBO PARA EL USUARIO ACTUAL ---
     if not df_ent.empty and "Estado" in df_ent.columns and "Recibe_A" in df_ent.columns:
         df_pendientes_mios = df_ent[
             (df_ent["Recibe_A"].astype(str).str.strip() == usuario_actual) &
@@ -1616,9 +1597,7 @@ with tab_entregas:
                 sab_p = row_p.get("Detalle_Sabores", "")
                 de_p = row_p.get("Entrega_De", "")
                 fecha_p = row_p.get("Fecha", "")
-                st.info(
-                    f"📦 **{de_p}** registró que te entregó **{cant_p} rol(es)** ({sab_p}) el {fecha_p}."
-                )
+                st.info(f"📦 **{de_p}** registró que te entregó **{cant_p} rol(es)** ({sab_p}) el {fecha_p}.")
                 if st.button(f"✅ CONFIRMAR QUE RECIBÍ ESTOS {cant_p} ROLES", key=f"ack_{id_p}_{idx_p}", type="primary"):
                     valores_ent = sheet_entregas.get_all_values()
                     for r_idx, fila_e in enumerate(valores_ent[1:], start=2):
@@ -1628,16 +1607,55 @@ with tab_entregas:
                             st.success("✅ Recepción confirmada y firmada.")
                             st.rerun()
 
+    # --- BANDEJA 2: PEDIDOS ANTICIPADOS PARA COCINA (ACEPTAR / RECHAZAR) ---
+    if not df_ent.empty and "Tipo" in df_ent.columns and "Estado" in df_ent.columns:
+        df_pedidos_ant = df_ent[df_ent["Tipo"].astype(str).str.strip().str.upper() == "PEDIDO_ANTICIPADO"]
+        if not df_pedidos_ant.empty:
+            st.markdown("#### 📅 Pedidos Anticipados de Clientes a Cocina")
+            for idx_pa, row_pa in df_pedidos_ant.iloc[::-1].iterrows():
+                id_pa = normalizar_folio(row_pa.get("ID", ""))
+                est_pa = str(row_pa.get("Estado", "")).strip().upper()
+                vend_pa = row_pa.get("Entrega_De", "")
+                cant_pa = row_pa.get("Cantidad_Roles", 0)
+                det_pa = row_pa.get("Detalle_Sabores", "")
+                notas_pa = row_pa.get("Notas", "")
+                monto_pa = row_pa.get("Monto_Efectivo", 0)
+
+                if est_pa == "PENDIENTE_COCINA":
+                    st.warning(
+                        f"⏳ **SOLICITUD PENDIENTE (#{id_pa})** — Vendedor: **{vend_pa}** | "
+                        f"Pedido: **{det_pa}** ({cant_pa} roles, ${monto_pa}) | **{notas_pa}**"
+                    )
+                    if ES_PRODUCCION:
+                        c_pa1, c_pa2 = st.columns(2)
+                        if c_pa1.button(f"✅ ACEPTAR PEDIDO #{id_pa}", key=f"acc_pa_{id_pa}_{idx_pa}", type="primary"):
+                            valores_ent = sheet_entregas.get_all_values()
+                            for r_idx, fila_e in enumerate(valores_ent[1:], start=2):
+                                if fila_e and normalizar_folio(fila_e[0]) == id_pa:
+                                    sheet_entregas.update_cell(r_idx, 8, "APROBADO_COCINA")
+                                    st.cache_data.clear()
+                                    st.rerun()
+                        if c_pa2.button(f"❌ RECHAZAR PEDIDO #{id_pa}", key=f"rej_pa_{id_pa}_{idx_pa}"):
+                            valores_ent = sheet_entregas.get_all_values()
+                            for r_idx, fila_e in enumerate(valores_ent[1:], start=2):
+                                if fila_e and normalizar_folio(fila_e[0]) == id_pa:
+                                    sheet_entregas.update_cell(r_idx, 8, "RECHAZADO_COCINA")
+                                    st.cache_data.clear()
+                                    st.rerun()
+                else:
+                    st.caption(f"• Pedido #{id_pa} ({vend_pa}): {det_pa} | {notas_pa} → **{est_pa}**")
+
     # --- TABLERO EN VIVO DE POSESIÓN DE ROLES Y EFECTIVO ---
     st.markdown("#### 📊 Tablero en Vivo: ¿Quién tiene roles y efectivo ahorita?")
     filas_tablero = []
     for integrante, d in custodia_map.items():
-        if any([d["recibidos"], d["pendientes_aceptar"], d["vendidos"], d["devueltos"], d["merma_ruta"], d["efectivo_pendiente"]]):
+        if any([d["recibidos"], d["pendientes_aceptar"], d["vendidos"], d["devueltos"], d["merma_ruta"], d["cortesias"], d["efectivo_pendiente"]]):
             filas_tablero.append({
                 "Integrante": integrante,
                 "Por Confirmar": d["pendientes_aceptar"],
                 "Recibidos": d["recibidos"],
                 "Vendidos": d["vendidos"],
+                "Cortesías": d["cortesias"],
                 "Devueltos": d["devueltos"],
                 "Merma Ruta": d["merma_ruta"],
                 "Roles en Mano": d["en_mano"],
@@ -1654,14 +1672,14 @@ with tab_entregas:
     st.divider()
     col_ent1, col_ent2 = st.columns(2)
 
-    # --- COLUMNA 1: SALIDA DE COCINA (SOLO NELLY Y JUAN ÁNGEL) ---
+    # --- COLUMNA 1: SALIDA DE COCINA (INCLUYE A NELLY COMO POSIBLE RECEPTORA) ---
     with col_ent1:
-        st.markdown("#### 🥐 1. Salida de Cocina → Vendedor")
+        st.markdown("#### 🥐 1. Salida de Cocina → Integrante")
         if ES_PRODUCCION:
             with st.form("form_salida_cocina"):
                 vendedor_dest = st.selectbox(
                     "Entregar roles a:",
-                    [u for u in EQUIPO_QUERROLLO.keys() if u != "Nelly Alba (Producción)"]
+                    list(EQUIPO_QUERROLLO.keys())
                 )
                 st.caption("Desglosa cuántos roles de cada sabor se le entregan:")
                 sabores_entrega = {}
@@ -1695,15 +1713,57 @@ with tab_entregas:
         else:
             st.warning("🔒 Solo **Nelly Alba (Producción)** y **Juan Ángel (Admin)** pueden registrar salidas de cocina.")
 
-    # --- COLUMNA 2: DEVOLUCIÓN DE SOBRANTES, MERMA EN RUTA Y CORTE DE EFECTIVO ---
+    # --- COLUMNA 2: CORTESÍAS, DEVOLUCIÓN DE SOBRANTES, MERMA EN RUTA Y CORTE DE EFECTIVO ---
     with col_ent2:
-        st.markdown("#### 🔄 2. Devoluciones, Merma en Ruta y Corte")
+        st.markdown("#### 🔄 2. Cortesías, Devoluciones, Merma y Corte")
         operacion_vendedor = st.radio(
             "Acción a registrar:",
-            ["📦 Devolver roles sobrantes a Cocina", "💔 Reportar rol dañado en traslado", "💵 Corte de Efectivo (Solo Admin)"],
+            [
+                "🎁 Registrar Cortesía / Degustación",
+                "📦 Devolver roles sobrantes a Cocina",
+                "💔 Reportar rol dañado en traslado",
+                "💵 Corte de Efectivo (Solo Admin)",
+            ],
         )
 
-        if operacion_vendedor == "📦 Devolver roles sobrantes a Cocina":
+        if operacion_vendedor == "🎁 Registrar Cortesía / Degustación":
+            with st.form("form_cortesia_custodia"):
+                quien_cort = st.selectbox("¿De la custodia de quién sale?", list(EQUIPO_QUERROLLO.keys()), index=list(EQUIPO_QUERROLLO.keys()).index(usuario_actual)) if ES_PRODUCCION else usuario_actual
+                if not ES_PRODUCCION:
+                    st.write(f"Vendedor: **{usuario_actual}**")
+                cant_cort = st.number_input("Roles dados como cortesía / degustación", min_value=1, step=1, value=1)
+                motivo_cort = st.text_input("¿A quién o por qué se regaló?", placeholder="Ej. Degustación maestros / promo")
+                if st.form_submit_button("🎁 REGISTRAR CORTESÍA (COSTO $0)", type="primary", use_container_width=True):
+                    disp_cort = custodia_map.get(quien_cort, {}).get("en_mano", 0)
+                    if not motivo_cort.strip():
+                        st.error("Indica el motivo o destinatario de la cortesía.")
+                    elif cant_cort > disp_cort:
+                        st.error(f"🚫 {quien_cort} solo tiene {disp_cort} rol(es) en mano para dar de cortesía.")
+                    else:
+                        ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, -cant_cort, unidad="pza", categoria="Producto Terminado")
+                        registrar_entrega_custodia(
+                            sheet_entregas,
+                            tipo="CORTESIA_VENDEDOR",
+                            entrega_de=quien_cort,
+                            recibe_a="Cortesía / Degustación",
+                            cant_roles=cant_cort,
+                            detalle_sabores=motivo_cort.strip(),
+                            estado="CONFIRMADA",
+                            monto_efectivo=0.0,
+                            notas=f"Autorizó/registró {usuario_actual}",
+                        )
+                        registrar_ledger(
+                            sheet_gas,
+                            f"Cortesía {PRODUCTO_BASE} ({quien_cort}) - {motivo_cort.strip()}",
+                            0.0,
+                            cant_cort,
+                            "Cortesía"
+                        )
+                        st.cache_data.clear()
+                        st.success("✅ Cortesía descontada de tu custodia y de bodega.")
+                        st.rerun()
+
+        elif operacion_vendedor == "📦 Devolver roles sobrantes a Cocina":
             with st.form("form_devolucion_roles"):
                 quien_devuelve = st.selectbox("¿Quién devuelve?", list(EQUIPO_QUERROLLO.keys()), index=list(EQUIPO_QUERROLLO.keys()).index(usuario_actual)) if ES_PRODUCCION else usuario_actual
                 if not ES_PRODUCCION:
@@ -1737,6 +1797,7 @@ with tab_entregas:
                     if not motivo_mr.strip():
                         st.error("Debes escribir el motivo para que quede justificado.")
                     else:
+                        ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, -cant_mr, unidad="pza", categoria="Producto Terminado")
                         registrar_entrega_custodia(
                             sheet_entregas,
                             tipo="MERMA_VENDEDOR",
@@ -1786,86 +1847,80 @@ with tab_entregas:
 # ==========================================
 #     PESTAÑA 3: INVENTARIO Y COCINA
 # ==========================================
-with tab_cocina:
-    c_h1, c_h2 = st.columns([8, 1])
-    c_h1.subheader("📦 Bodega, Cocina, Mermas y Reimpresión de Tickets")
-    with c_h2:
-        boton_info(
-            "¿Qué controla esta pestaña?",
-            "• Buscador de Tickets: Disponible para descargar cualquier ticket pasado por folio o seleccionando al cliente.\n"
-            "• Cocina y Mermas: Nelly (Producción) y Juan Ángel (Admin) pueden hornear lotes y registrar mermas de masa cruda, insumos o roles."
-        )
+if PUEDE_VER_COCINA and tab_cocina is not None:
+    with tab_cocina:
+        c_h1, c_h2 = st.columns([8, 1])
+        c_h1.subheader("📦 Bodega, Cocina, Mermas y Reimpresión de Tickets")
+        with c_h2:
+            boton_info(
+                "¿Qué controla esta pestaña?",
+                "• Buscador de Tickets: Descarga cualquier ticket pasado por folio o seleccionando al cliente.\n"
+                "• Cocina y Mermas: Hornea lotes y registra mermas de masa cruda, insumos o roles."
+            )
 
-    # --- BUSCADOR DE TICKETS Y DESCARGA DE LOTE (FUNCIONAL Y ACCESIBLE) ---
-    with st.expander("🖨️ Buscar / Reimprimir Ticket PDF o Descargar Lote (ZIP)", expanded=False):
-        todos_vals_tk = obtener_ventas_historial()
-        if len(todos_vals_tk) > 1:
-            filas_v_lista = []
-            for fila in todos_vals_tk[1:]:
-                f_pad = list(fila)
-                while len(f_pad) < 13:
-                    f_pad.append("")
-                f_limpio = normalizar_folio(f_pad[0])
-                filas_v_lista.append({
-                    "folio": f_limpio,
-                    "semana": f_pad[1],
-                    "fecha": f_pad[2],
-                    "cliente": f_pad[3] or "Mostrador",
-                    "cant": f_pad[4] or "1",
-                    "total": f_pad[5] or "0",
-                    "prom": f_pad[6] or "0",
-                    "metodo": f_pad[8] or "Efectivo",
-                    "pago_con": f_pad[9] or f_pad[5] or "0",
-                    "estado": f_pad[10] or "ACTIVA",
-                    "prod": f_pad[11] or "Rol Clásico",
-                    "atendio": f_pad[12] or "",
-                })
+        # --- BUSCADOR DE TICKETS Y DESCARGA DE LOTE ---
+        if ES_ADMIN:
+            with st.expander("🖨️ Herramientas Administrativas (Reimpresión de Tickets, ZIP y Ajuste Manual)"):
+                todos_vals_admin = obtener_ventas_historial()
+                filas_ventas_admin = todos_vals_admin[1:] if len(todos_vals_admin) > 1 else []
 
-            opciones_rapidas = [
-                f"#{x['folio']} | {x['fecha']} | {x['cliente']} | ${x['total']} ({x['estado']})"
-                for x in reversed(filas_v_lista[-50:])
-            ]
+                st.write("**1. Reimprimir Ticket (por Folio o seleccionando de la lista):**")
+                opciones_ultimos = {}
+                for fila in reversed(filas_ventas_admin[-40:]):
+                    if not fila:
+                        continue
+                    f_norm = normalizar_folio(fila[0])
+                    cli_r = fila[3] if len(fila) > 3 else "Mostrador"
+                    fec_r = fila[2] if len(fila) > 2 else ""
+                    tot_r = fila[5] if len(fila) > 5 else "0"
+                    etiqueta_r = f"#{f_norm} — {cli_r} (${tot_r}) [{fec_r}]"
+                    opciones_ultimos[etiqueta_r] = fila
 
-            col_b1, col_b2 = st.columns(2)
-            sel_rapida = col_b1.selectbox("Selecciona una venta reciente:", ["-- Elegir de la lista --"] + opciones_rapidas)
-            folio_manual = col_b2.text_input("O escribe el número de Folio:", placeholder="Ej. 20261205192700")
+                col_b1, col_b2 = st.columns([1.6, 1.4])
+                folio_buscar = col_b1.text_input("Buscar por número de Folio (con o sin #):", placeholder="Ej. 20261205...")
+                sel_lista = col_b2.selectbox("O elige de los últimos tickets:", ["-- Seleccionar --"] + list(opciones_ultimos.keys()))
 
-            folio_objetivo = ""
-            if folio_manual.strip():
-                folio_objetivo = normalizar_folio(folio_manual)
-            elif sel_rapida != "-- Elegir de la lista --":
-                folio_objetivo = sel_rapida.split("|")[0].replace("#", "").strip()
+                fila_encontrada = None
+                if folio_buscar.strip():
+                    objetivo = normalizar_folio(folio_buscar)
+                    for fila in reversed(filas_ventas_admin):
+                        if fila and normalizar_folio(fila[0]) == objetivo:
+                            fila_encontrada = list(fila)
+                            break
+                    if not fila_encontrada:
+                        st.error(f"No se encontró el folio #{objetivo}.")
+                elif sel_lista != "-- Seleccionar --":
+                    fila_encontrada = list(opciones_ultimos[sel_lista])
 
-            if folio_objetivo:
-                encontrado = next((x for x in filas_v_lista if x["folio"] == folio_objetivo), None)
-                if encontrado:
-                    b_tot = float(str(encontrado["total"]).replace("$", "").replace(",", "") or 0)
-                    b_prom = float(str(encontrado["prom"]).replace("$", "").replace(",", "") or 0)
-                    b_pago_con = float(str(encontrado["pago_con"]).replace("$", "").replace(",", "") or b_tot)
-                    b_cant = int(float(str(encontrado["cant"]).replace(",", "") or 1))
-                    st.success(
-                        f"✅ Ticket encontrado: **#{encontrado['folio']}** | Cliente: **{encontrado['cliente']}** | "
-                        f"Total: **${b_tot:,.2f}** | Estado: **{encontrado['estado']}**"
-                    )
+                if fila_encontrada:
+                    while len(fila_encontrada) < 13:
+                        fila_encontrada.append("")
+                    b_folio = normalizar_folio(fila_encontrada[0])
+                    b_sem, b_fecha, b_cli, b_cant, b_tot, b_prom, _, b_metodo, b_pago_con, b_estado = fila_encontrada[1:11]
+                    b_prod = fila_encontrada[11] if fila_encontrada[11] else "Rol Clásico"
+                    b_vend = fila_encontrada[12] if fila_encontrada[12] else ""
+                    b_tot_f = float(str(b_tot).replace("$", "").replace(",", "") or 0)
+                    b_prom_f = float(str(b_prom).replace("$", "").replace(",", "") or 0)
+                    b_pago_f = float(str(b_pago_con).replace("$", "").replace(",", "") or b_tot_f)
+                    b_cant_i = int(float(str(b_cant).replace(",", "") or 1))
+
+                    st.success(f"Ticket listo: **#{b_folio}** | Cliente: **{b_cli}** | Total: **${b_tot_f:,.0f}** ({b_estado or 'ACTIVA'})")
                     pdf_rec = generar_pdf_ticket(
-                        encontrado["folio"], encontrado["semana"], encontrado["fecha"], encontrado["cliente"],
-                        max(1, b_cant), b_tot, b_prom, encontrado["metodo"], b_pago_con,
-                        max(0.0, b_pago_con - b_tot), encontrado["estado"], encontrado["prod"],
-                        atendio=encontrado["atendio"]
+                        b_folio, b_sem, b_fecha, b_cli, b_cant_i,
+                        b_tot_f, b_prom_f, b_metodo or "Efectivo",
+                        b_pago_f, max(0.0, b_pago_f - b_tot_f),
+                        b_estado or "ACTIVA", b_prod, atendio=b_vend
                     )
                     st.download_button(
-                        label=f"📥 DESCARGAR TICKET #{encontrado['folio']} (PDF)",
+                        f"📥 DESCARGAR COPIA PDF (#{b_folio})",
                         data=pdf_rec,
-                        file_name=f"ticket_{encontrado['folio']}.pdf",
+                        file_name=f"ticket_{b_folio}_copia.pdf",
                         mime="application/pdf",
                         type="primary",
                     )
-                else:
-                    st.error(f"No se encontró el folio #{folio_objetivo}.")
 
-            if ES_ADMIN:
                 st.divider()
-                st.write("**Descargar Lote de Tickets (ZIP):**")
+                st.write("**2. Descargar Lote de Tickets (ZIP):**")
                 col_d1, col_d2 = st.columns(2)
                 fecha_inicio = col_d1.date_input("Fecha Inicio (Desde)", value=datetime.date.today() - datetime.timedelta(days=30))
                 fecha_fin = col_d2.date_input("Fecha Fin (Hasta)", value=datetime.date.today())
@@ -1874,149 +1929,154 @@ with tab_cocina:
                         tickets_generados = 0
                         zip_buffer = io.BytesIO()
                         with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                            for x in filas_v_lista:
-                                fecha_dt = parsear_fecha_flexible(x["fecha"])
-                                if fecha_dt and (fecha_inicio <= fecha_dt <= fecha_fin):
-                                    b_tot = float(str(x["total"]).replace("$", "").replace(",", "") or 0)
-                                    b_prom = float(str(x["prom"]).replace("$", "").replace(",", "") or 0)
-                                    b_pago_con = float(str(x["pago_con"]).replace("$", "").replace(",", "") or b_tot)
-                                    b_cant = max(1, int(float(str(x["cant"]).replace(",", "") or 1)))
-                                    pdf_bytes = generar_pdf_ticket(
-                                        x["folio"], x["semana"], x["fecha"], x["cliente"],
-                                        b_cant, b_tot, b_prom, x["metodo"], b_pago_con,
-                                        max(0.0, b_pago_con - b_tot), x["estado"], x["prod"],
-                                        atendio=x["atendio"]
-                                    )
-                                    prefijo = "CANCELADO_" if x["estado"] == "CANCELADO" else ""
-                                    zip_file.writestr(f"{prefijo}ticket_{x['folio']}.pdf", pdf_bytes)
-                                    tickets_generados += 1
+                            for fila in filas_ventas_admin:
+                                fila_copy = list(fila)
+                                while len(fila_copy) < 13:
+                                    fila_copy.append("")
+                                fecha_dt = parsear_fecha_segura(fila_copy[2])
+                                if fecha_dt and fecha_inicio <= fecha_dt <= fecha_fin:
+                                    try:
+                                        b_folio = normalizar_folio(fila_copy[0])
+                                        b_sem, b_fecha, b_cli, b_cant, b_tot, b_prom, _, b_metodo, b_pago_con, b_estado = fila_copy[1:11]
+                                        b_prod = fila_copy[11] if fila_copy[11] else "Rol Clásico"
+                                        b_vend = fila_copy[12] if fila_copy[12] else ""
+                                        b_tot_f = float(str(b_tot).replace("$", "").replace(",", "") or 0)
+                                        b_prom_f = float(str(b_prom).replace("$", "").replace(",", "") or 0)
+                                        b_pago_f = float(str(b_pago_con).replace("$", "").replace(",", "") or b_tot_f)
+                                        b_cant_i = int(float(str(b_cant).replace(",", "") or 1))
+                                        pdf_bytes = generar_pdf_ticket(
+                                            b_folio, b_sem, b_fecha, b_cli, b_cant_i,
+                                            b_tot_f, b_prom_f, b_metodo or "Efectivo",
+                                            b_pago_f, max(0.0, b_pago_f - b_tot_f),
+                                            b_estado or "ACTIVA", b_prod, atendio=b_vend
+                                        )
+                                        prefijo = "CANCELADO_" if str(b_estado).upper() == "CANCELADO" else ""
+                                        zip_file.writestr(f"{prefijo}ticket_{b_folio}.pdf", pdf_bytes)
+                                        tickets_generados += 1
+                                    except Exception:
+                                        pass
                         if tickets_generados > 0:
+                            st.success(f"✅ {tickets_generados} ticket(s) empaquetados.")
                             st.download_button(
-                                f"📥 DESCARGAR ZIP ({tickets_generados} tickets)",
+                                "📥 DESCARGAR ZIP",
                                 data=zip_buffer.getvalue(),
                                 file_name=f"Tickets_{fecha_inicio}_al_{fecha_fin}.zip",
                                 mime="application/zip",
                                 type="primary",
                             )
                         else:
-                            st.warning("No se encontraron ventas válidas dentro de esas fechas.")
-        else:
-            st.info("Aún no hay ventas registradas en la hoja.")
+                            st.warning("No se encontraron ventas dentro de ese rango de fechas.")
 
-    if ES_ADMIN:
-        with st.expander("⚙️ Ajuste Manual de Stock Base (Solo Admin)"):
-            with st.form("ajuste_manual_base"):
-                nuevo_stock_manual = st.number_input(
-                    f"Stock real de {PRODUCTO_BASE} (piezas)",
-                    min_value=0,
-                    step=1,
-                    value=int(stock_base_global)
-                )
-                motivo_ajuste = st.text_input("Motivo del ajuste", value="Conteo físico en bodega")
-                if st.form_submit_button("GUARDAR AJUSTE MANUAL", type="primary"):
-                    diferencia = int(nuevo_stock_manual) - int(stock_base_global)
-                    ajustar_stock_hoja(
-                        sheet_inv, PRODUCTO_BASE, diferencia,
-                        unidad="pza", categoria="Producto Terminado"
+                st.divider()
+                st.write("**3. ⚙️ Ajuste Manual de Stock Base (Deja registro en Ledger con costo $0):**")
+                with st.form("ajuste_manual_base"):
+                    nuevo_stock_manual = st.number_input(
+                        f"Stock real de {PRODUCTO_BASE} (piezas)",
+                        min_value=0,
+                        step=1,
+                        value=int(stock_base_global)
                     )
-                    registrar_ledger(
-                        sheet_gas,
-                        f"{PRODUCTO_BASE} ({motivo_ajuste}) - {st.session_state['user_name']}",
-                        0.0,
-                        diferencia,
-                        "Ajuste Inventario"
-                    )
-                    st.cache_data.clear()
-                    st.success(f"✅ Stock actualizado a {nuevo_stock_manual} pzas.")
-                    st.rerun()
+                    motivo_ajuste = st.text_input("Motivo del ajuste", value="Conteo físico en bodega")
+                    if st.form_submit_button("GUARDAR AJUSTE MANUAL", type="primary"):
+                        diferencia = int(nuevo_stock_manual) - int(stock_base_global)
+                        ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, diferencia, unidad="pza", categoria="Producto Terminado")
+                        registrar_ledger(
+                            sheet_gas,
+                            f"{PRODUCTO_BASE} ({motivo_ajuste}) [{st.session_state['user_name']}]",
+                            0.0,
+                            diferencia,
+                            "Ajuste Inventario"
+                        )
+                        st.cache_data.clear()
+                        st.success(f"✅ Stock actualizado a {nuevo_stock_manual} pzas.")
+                        st.rerun()
 
-    st.divider()
-    df_inv = obtener_df("Inventario")
-    c_disp, c_compra = st.columns([1.45, 1])
+            st.divider()
 
-    with c_disp:
-        st.markdown("#### 📊 Stock Actual en Bodega")
-        st.dataframe(df_inv, use_container_width=True)
-
+        df_inv = obtener_df("Inventario")
+        c_disp, c_compra = st.columns([1.45, 1])
         col_prod_inv = buscar_columna(df_inv, ["Producto"])
         col_cant_inv = buscar_columna(df_inv, ["Cantidad Actual", "Cantidad"])
-        if not df_inv.empty and col_prod_inv and col_cant_inv:
-            df_inv_calc = df_inv.copy()
-            df_inv_calc["cant_num"] = limpiar_numero_serie(df_inv_calc[col_cant_inv])
-            limites_lotes = []
-            for ing, g_nec in RECETA_ROL.items():
-                if g_nec > 0:
-                    fila_ing = df_inv_calc[df_inv_calc[col_prod_inv] == ing]
-                    if not fila_ing.empty:
-                        limites_lotes.append(float(fila_ing["cant_num"].iloc[0]) // g_nec)
-            lotes_posibles = int(min(limites_lotes)) if limites_lotes else 0
-            st.info(
-                f"💡 **Capacidad de Horneo:** Tienes insumos para **{lotes_posibles} lote(s)** "
-                f"(**{lotes_posibles * RENDIMIENTO_LOTE} roles**)."
+
+        with c_disp:
+            st.markdown("#### 📊 Stock Actual en Bodega")
+            st.dataframe(df_inv, use_container_width=True)
+
+            if not df_inv.empty and col_prod_inv and col_cant_inv:
+                df_inv_calc = df_inv.copy()
+                df_inv_calc["cant_num"] = limpiar_numero_serie(df_inv_calc[col_cant_inv])
+                limites_lotes = []
+                for ing, g_nec in RECETA_ROL.items():
+                    if g_nec > 0:
+                        fila_ing = df_inv_calc[df_inv_calc[col_prod_inv] == ing]
+                        if not fila_ing.empty:
+                            limites_lotes.append(float(fila_ing["cant_num"].iloc[0]) // g_nec)
+                lotes_posibles = int(min(limites_lotes)) if limites_lotes else 0
+                st.info(
+                    f"💡 **Capacidad de Horneo:** Tienes insumos para **{lotes_posibles} lote(s)** "
+                    f"(**{lotes_posibles * RENDIMIENTO_LOTE} roles**)."
+                )
+
+        with c_compra:
+            st.markdown("#### 🛒 Registrar Compras / Gastos")
+            opcion_ingreso = st.radio(
+                "Tipo de registro:",
+                ["🔄 Sumar a Existente", "➕ Producto / Gasto Nuevo"],
+                horizontal=True
             )
 
-    with c_compra:
-        st.markdown("#### 🛒 Registrar Compras / Gastos")
-        opcion_ingreso = st.radio(
-            "Tipo de registro:",
-            ["🔄 Sumar a Existente", "➕ Producto / Gasto Nuevo"],
+            if opcion_ingreso == "🔄 Sumar a Existente":
+                lista_productos = df_inv[col_prod_inv].tolist() if (not df_inv.empty and col_prod_inv) else []
+                if lista_productos:
+                    p_n = st.selectbox("Selecciona de tu bodega:", lista_productos)
+                    datos_prod = df_inv[df_inv[col_prod_inv] == p_n].iloc[0]
+                    col_cat_inv = buscar_columna(df_inv, ["Categoria"])
+                    col_uni_inv = buscar_columna(df_inv, ["Unidad"])
+                    cat_n = datos_prod[col_cat_inv] if col_cat_inv else "Insumos"
+                    uni_n = datos_prod[col_uni_inv] if col_uni_inv else "g"
+                    st.caption(f"Categoría: **{cat_n}** | Unidad: **{uni_n}**")
+                else:
+                    p_n, cat_n, uni_n = None, "Insumos", "g"
+            else:
+                p_n = st.text_input("Nombre del Nuevo Producto / Gasto")
+                opciones_cat = ["Insumos", "Desechables", "Transporte", "Gastos Varios"]
+                if ES_ADMIN:
+                    opciones_cat.append("Pago de Deuda")
+                cat_n = st.selectbox("Categoría", opciones_cat)
+                uni_n = st.text_input("Unidad de medida (g, pza, ml)", value="g")
+
+            costo_n = st.number_input("Costo Total ($)", min_value=0.0, step=10.0)
+            cant_n = st.number_input("Cantidad comprada", min_value=0.0, step=10.0)
+
+            if st.button("➕ GUARDAR COMPRA / GASTO", type="primary", use_container_width=True):
+                if p_n and str(p_n).strip() != "":
+                    nombre_limpio = str(p_n).strip()
+                    registrar_ledger(sheet_gas, f"{nombre_limpio} [{st.session_state['user_name']}]", costo_n, cant_n, cat_n)
+                    if cat_n != "Pago de Deuda" and cant_n > 0:
+                        ajustar_stock_hoja(sheet_inv, nombre_limpio, cant_n, unidad=uni_n, categoria=cat_n)
+                    st.cache_data.clear()
+                    st.success("✅ Compra/gasto registrado.")
+                    st.rerun()
+                else:
+                    st.warning("Escribe o selecciona un nombre.")
+
+        # --- COCINA Y MERMAS ---
+        st.divider()
+        coc_h1, coc_h2 = st.columns([8, 1])
+        coc_h1.subheader("🔥 Módulo de Cocina y Mermas")
+        with coc_h2:
+            boton_info(
+                "Tipos de Producción y Merma",
+                "• Masa cruda (equivalente en roles): Si se echa a perder masa para 12 roles antes de hornear, descuenta automáticamente los ingredientes de la receta de masa sin sumar roles al stock."
+            )
+
+        modo_cocina = st.radio(
+            "Selecciona una operación:",
+            ["Producir Automático", "Producir Personalizado", "Registrar Merma"],
             horizontal=True
         )
 
-        if opcion_ingreso == "🔄 Sumar a Existente":
-            lista_productos = df_inv[col_prod_inv].tolist() if (not df_inv.empty and col_prod_inv) else []
-            if lista_productos:
-                p_n = st.selectbox("Selecciona de tu bodega:", lista_productos)
-                datos_prod = df_inv[df_inv[col_prod_inv] == p_n].iloc[0]
-                col_cat_inv = buscar_columna(df_inv, ["Categoria"])
-                col_uni_inv = buscar_columna(df_inv, ["Unidad"])
-                cat_n = datos_prod[col_cat_inv] if col_cat_inv else "Insumos"
-                uni_n = datos_prod[col_uni_inv] if col_uni_inv else "g"
-                st.caption(f"Categoría: **{cat_n}** | Unidad: **{uni_n}**")
-            else:
-                p_n, cat_n, uni_n = None, "Insumos", "g"
-        else:
-            p_n = st.text_input("Nombre del Nuevo Producto / Gasto")
-            opciones_cat = ["Insumos", "Café y Bebidas", "Desechables", "Transporte", "Gastos Varios"]
-            if ES_ADMIN:
-                opciones_cat.append("Pago de Deuda")
-            cat_n = st.selectbox("Categoría", opciones_cat)
-            uni_n = st.text_input("Unidad de medida (g, pza, ml)", value="g")
-
-        costo_n = st.number_input("Costo Total ($)", min_value=0.0, step=10.0)
-        cant_n = st.number_input("Cantidad comprada", min_value=0.0, step=10.0)
-
-        if st.button("➕ GUARDAR COMPRA / GASTO", type="primary", use_container_width=True):
-            if p_n and str(p_n).strip() != "":
-                nombre_limpio = str(p_n).strip()
-                registrar_ledger(sheet_gas, f"{nombre_limpio} ({st.session_state['user_name']})", costo_n, cant_n, cat_n)
-                if cat_n != "Pago de Deuda" and cant_n > 0:
-                    ajustar_stock_hoja(sheet_inv, nombre_limpio, cant_n, unidad=uni_n, categoria=cat_n)
-                st.cache_data.clear()
-                st.success("✅ Compra/gasto registrado.")
-                st.rerun()
-            else:
-                st.warning("Escribe o selecciona un nombre.")
-
-    # --- COCINA, MERMAS Y CORTESÍAS ---
-    st.divider()
-    coc_h1, coc_h2 = st.columns([8, 1])
-    coc_h1.subheader("🔥 Módulo de Cocina, Mermas y Cortesías")
-    with coc_h2:
-        boton_info(
-            "Tipos de Merma y Cortesías",
-            "• Masa cruda (equivalente en roles): Si se echa a perder masa para 12 roles antes de hornear, descuenta automáticamente los ingredientes de la receta de masa sin sumar roles al stock.\n"
-            "• Cortesía / Degustación: Registra roles regalados o muestras sin confundirlos con dinero faltante."
-        )
-
-    modo_cocina = st.radio(
-        "Selecciona una operación:",
-        ["Producir Automático", "Producir Personalizado", "Registrar Merma", "🎁 Cortesía / Degustación"],
-        horizontal=True
-    )
-
-    if modo_cocina == "Producir Automático":
-        if ES_PRODUCCION:
+        if modo_cocina == "Producir Automático":
             st.write(f"Descuenta la receta base y suma **+{RENDIMIENTO_LOTE} {PRODUCTO_BASE}**.")
             with st.expander("Ver receta base oficial por lote de 12 roles"):
                 st.json(RECETA_ROL)
@@ -2036,11 +2096,8 @@ with tab_cocina:
                 st.cache_data.clear()
                 st.success(f"✅ +{RENDIMIENTO_LOTE} roles añadidos al stock.")
                 st.rerun()
-        else:
-            st.warning("🔒 Solo **Nelly Alba (Producción)** y **Juan Ángel (Admin)** pueden registrar horneado de lotes.")
 
-    elif modo_cocina == "Producir Personalizado":
-        if ES_PRODUCCION:
+        elif modo_cocina == "Producir Personalizado":
             with st.form("form_prod_personalizada"):
                 cols_cocina = st.columns(3)
                 cantidades_usadas = {}
@@ -2070,160 +2127,137 @@ with tab_cocina:
                     st.cache_data.clear()
                     st.success(f"✅ Producción registrada (+{piezas_obtenidas} roles).")
                     st.rerun()
+
         else:
-            st.warning("🔒 Solo **Nelly Alba (Producción)** y **Juan Ángel (Admin)** pueden registrar producción.")
+            tipo_merma = st.radio(
+                "¿Qué se mermó?",
+                ["🥐 Masa cruda (equivalente en roles)", "🍩 Roles horneados terminados", "🧂 Insumo suelto en bodega"],
+                horizontal=True
+            )
+            with st.form("form_merma"):
+                if tipo_merma == "🥐 Masa cruda (equivalente en roles)":
+                    roles_equiv = st.number_input("¿Para cuántos roles alcanzaba esa masa?", min_value=1, step=1, value=12)
+                    motivo_merma = st.text_input("Motivo detallado de la pérdida", placeholder="Ej. No fermentó la masa / se cayó la charola antes de hornear")
+                    if st.form_submit_button("🗑️ REGISTRAR MERMA DE MASA CRUDA", type="primary"):
+                        if not motivo_merma.strip():
+                            st.error("Escribe el motivo para dejar evidencia en bitácora.")
+                        else:
+                            factor = float(roles_equiv) / float(RENDIMIENTO_LOTE)
+                            for ing_m, cant_m in RECETA_MASA.items():
+                                ajustar_stock_hoja(sheet_inv, ing_m, -(cant_m * factor), unidad="g", categoria="Insumos")
+                            registrar_ledger(
+                                sheet_gas,
+                                f"Masa cruda ({roles_equiv} roles) - {motivo_merma.strip()} [{st.session_state['user_name']}]",
+                                0.0,
+                                roles_equiv,
+                                "Merma"
+                            )
+                            st.cache_data.clear()
+                            st.success(f"✅ Merma de masa equivalente a {roles_equiv} roles descontada de insumos.")
+                            st.rerun()
 
-    elif modo_cocina == "Registrar Merma":
-        tipo_merma = st.radio(
-            "¿Qué se mermó?",
-            ["🥐 Masa cruda (equivalente en roles)", "🍩 Roles horneados terminados", "🧂 Insumo suelto en bodega"],
-            horizontal=True
-        )
-        with st.form("form_merma"):
-            if tipo_merma == "🥐 Masa cruda (equivalente en roles)":
-                roles_equiv = st.number_input("¿Para cuántos roles alcanzaba esa masa?", min_value=1, step=1, value=12)
-                motivo_merma = st.text_input("Motivo detallado de la pérdida", placeholder="Ej. No fermentó la masa / se cayó la charola antes de hornear")
-                if st.form_submit_button("🗑️ REGISTRAR MERMA DE MASA CRUDA", type="primary"):
-                    if not motivo_merma.strip():
-                        st.error("Escribe el motivo para dejar evidencia en bitácora.")
-                    else:
-                        factor = float(roles_equiv) / float(RENDIMIENTO_LOTE)
-                        for ing_m, cant_m in RECETA_MASA.items():
-                            ajustar_stock_hoja(sheet_inv, ing_m, -(cant_m * factor), unidad="g", categoria="Insumos")
-                        registrar_ledger(
-                            sheet_gas,
-                            f"Masa cruda ({roles_equiv} roles) - {motivo_merma.strip()} [{st.session_state['user_name']}]",
-                            0.0,
-                            roles_equiv,
-                            "Merma"
-                        )
-                        st.cache_data.clear()
-                        st.success(f"✅ Merma de masa equivalente a {roles_equiv} roles descontada de insumos.")
-                        st.rerun()
+                elif tipo_merma == "🍩 Roles horneados terminados":
+                    cant_merma = st.number_input("Cantidad de roles terminados perdidos", min_value=1, step=1, value=1)
+                    motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Se quemaron en horno")
+                    if st.form_submit_button("🗑️ REGISTRAR MERMA DE ROLES", type="primary"):
+                        if not motivo_merma.strip():
+                            st.error("Escribe el motivo para dejar evidencia en bitácora.")
+                        else:
+                            ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, -cant_merma, unidad="pza", categoria="Producto Terminado")
+                            registrar_ledger(
+                                sheet_gas,
+                                f"{PRODUCTO_BASE} - {motivo_merma.strip()} [{st.session_state['user_name']}]",
+                                0.0,
+                                cant_merma,
+                                "Merma"
+                            )
+                            st.cache_data.clear()
+                            st.success("✅ Merma descontada y registrada.")
+                            st.rerun()
 
-            elif tipo_merma == "🍩 Roles horneados terminados":
-                cant_merma = st.number_input("Cantidad de roles terminados perdidos", min_value=1, step=1, value=1)
-                motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Se quemaron en horno")
-                if st.form_submit_button("🗑️ REGISTRAR MERMA DE ROLES", type="primary"):
-                    if not motivo_merma.strip():
-                        st.error("Escribe el motivo para dejar evidencia en bitácora.")
-                    else:
-                        ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, -cant_merma, unidad="pza", categoria="Producto Terminado")
-                        registrar_ledger(
-                            sheet_gas,
-                            f"{PRODUCTO_BASE} - {motivo_merma.strip()} [{st.session_state['user_name']}]",
-                            0.0,
-                            cant_merma,
-                            "Merma"
-                        )
-                        st.cache_data.clear()
-                        st.success("✅ Merma descontada y registrada.")
-                        st.rerun()
-
-            else:
-                opciones_merma = df_inv[col_prod_inv].tolist() if (not df_inv.empty and col_prod_inv) else list(RECETA_ROL.keys())
-                opciones_merma = [x for x in opciones_merma if x != PRODUCTO_BASE]
-                item_merma = st.selectbox("Insumo con merma:", opciones_merma)
-                cant_merma = st.number_input("Cantidad perdida (g / ml / pza)", min_value=0.1, step=5.0, value=10.0)
-                motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Queso crema caducado")
-                if st.form_submit_button("🗑️ REGISTRAR MERMA DE INSUMO", type="primary"):
-                    if not motivo_merma.strip():
-                        st.error("Escribe el motivo para dejar evidencia en bitácora.")
-                    else:
-                        ajustar_stock_hoja(sheet_inv, item_merma, -cant_merma, unidad="g", categoria="Insumos")
-                        registrar_ledger(
-                            sheet_gas,
-                            f"{item_merma} - {motivo_merma.strip()} [{st.session_state['user_name']}]",
-                            0.0,
-                            cant_merma,
-                            "Merma"
-                        )
-                        st.cache_data.clear()
-                        st.success("✅ Merma descontada y registrada.")
-                        st.rerun()
-
-    else:
-        with st.form("form_cortesia"):
-            cant_cort = st.number_input("Roles dados como cortesía / degustación", min_value=1, step=1, value=1)
-            motivo_cort = st.text_input("¿A quién o por qué se regaló?", placeholder="Ej. Degustación maestros / promo influencer")
-            if st.form_submit_button("🎁 REGISTRAR CORTESÍA (COSTO $0)", type="primary"):
-                if not motivo_cort.strip():
-                    st.error("Indica el motivo o destinatario de la cortesía.")
                 else:
-                    ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, -cant_cort, unidad="pza", categoria="Producto Terminado")
-                    registrar_ledger(
-                        sheet_gas,
-                        f"Cortesía {PRODUCTO_BASE} - {motivo_cort.strip()} [{st.session_state['user_name']}]",
-                        0.0,
-                        cant_cort,
-                        "Cortesía"
-                    )
-                    st.cache_data.clear()
-                    st.success("✅ Cortesía descontada del stock y registrada con trazabilidad.")
-                    st.rerun()
+                    opciones_merma = df_inv[col_prod_inv].tolist() if (not df_inv.empty and col_prod_inv) else list(RECETA_ROL.keys())
+                    opciones_merma = [x for x in opciones_merma if x != PRODUCTO_BASE]
+                    item_merma = st.selectbox("Insumo con merma:", opciones_merma)
+                    cant_merma = st.number_input("Cantidad perdida (g / ml / pza)", min_value=0.1, step=5.0, value=10.0)
+                    motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Queso crema caducado")
+                    if st.form_submit_button("🗑️ REGISTRAR MERMA DE INSUMO", type="primary"):
+                        if not motivo_merma.strip():
+                            st.error("Escribe el motivo para dejar evidencia en bitácora.")
+                        else:
+                            ajustar_stock_hoja(sheet_inv, item_merma, -cant_merma, unidad="g", categoria="Insumos")
+                            registrar_ledger(
+                                sheet_gas,
+                                f"{item_merma} - {motivo_merma.strip()} [{st.session_state['user_name']}]",
+                                0.0,
+                                cant_merma,
+                                "Merma"
+                            )
+                            st.cache_data.clear()
+                            st.success("✅ Merma descontada y registrada.")
+                            st.rerun()
 
-    # --- HISTORIAL DE MOVIMIENTOS ---
-    st.divider()
-    st.subheader("🕒 Historial de Movimientos Operativos")
-    df_g_hist = obtener_df("Gastos")
-    col_cat_gh = buscar_columna(df_g_hist, ["Categoria"])
-    if not df_g_hist.empty and col_cat_gh:
-        cats_op = ["produccion", "ajuste inventario", "merma", "cortesia"]
-        df_movs = df_g_hist[df_g_hist[col_cat_gh].apply(normalizar_texto).isin(cats_op)].copy()
-        if not df_movs.empty:
-            st.dataframe(df_movs.iloc[::-1].reset_index(drop=True), use_container_width=True)
+        # --- HISTORIAL DE MOVIMIENTOS ---
+        st.divider()
+        st.subheader("🕒 Historial de Movimientos Operativos")
+        df_g_hist = obtener_df("Gastos")
+        col_cat_gh = buscar_columna(df_g_hist, ["Categoria"])
+        if not df_g_hist.empty and col_cat_gh:
+            cats_op = ["produccion", "ajuste inventario", "merma", "cortesia"]
+            df_movs = df_g_hist[df_g_hist[col_cat_gh].apply(normalizar_texto).isin(cats_op)].copy()
+            if not df_movs.empty:
+                st.dataframe(df_movs.iloc[::-1].reset_index(drop=True), use_container_width=True)
+            else:
+                st.info("Aún no hay movimientos de producción, ajustes, cortesías o mermas.")
         else:
-            st.info("Aún no hay movimientos de producción, ajustes, mermas o cortesías.")
-    else:
-        st.info("Aún no hay movimientos registrados.")
+            st.info("Aún no hay movimientos registrados.")
 
-    # --- REPORTE PDF DE INVENTARIO ---
-    st.divider()
-    pdf_r = TicketRolesCanela()
-    pdf_r.add_page()
-    pdf_r.set_font("helvetica", "B", 14)
-    pdf_r.set_text_color(*COLOR_CAFE_OSCURO)
-    pdf_r.cell(0, 9, texto_pdf_seguro("REPORTE DE BODEGA E INVENTARIO"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf_r.set_font("helvetica", "", 9)
-    pdf_r.cell(0, 5, texto_pdf_seguro(f"Fecha de emisión: {datetime.datetime.now().strftime('%d/%m/%Y %H:%M')}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf_r.ln(5)
-
-    pdf_r.set_fill_color(*COLOR_CAFE_OSCURO)
-    pdf_r.set_text_color(*COLOR_BLANCO)
-    pdf_r.set_font("helvetica", "B", 10)
-    pdf_r.cell(95, 10, "  PRODUCTO / INSUMO", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
-    pdf_r.cell(45, 10, "CANTIDAD", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
-    pdf_r.cell(48, 10, "CATEGORÍA", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
-
-    col_uni_r = buscar_columna(df_inv, ["Unidad"])
-    col_cat_r = buscar_columna(df_inv, ["Categoria"])
-    if not df_inv.empty and col_prod_inv and col_cant_inv:
-        for idx_r, r in df_inv.iterrows():
-            u_txt = r[col_uni_r] if col_uni_r else ""
-            c_txt = r[col_cat_r] if col_cat_r else ""
-            fill_row = COLOR_BLANCO if idx_r % 2 == 0 else COLOR_CREMA
-            pdf_r.set_fill_color(*fill_row)
-            pdf_r.set_text_color(*COLOR_CAFE_OSCURO)
-            pdf_r.set_font("helvetica", "", 9.5)
-            pdf_r.cell(95, 9, texto_pdf_seguro(f"  {r[col_prod_inv]}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
-            pdf_r.set_font("helvetica", "B", 9.5)
-            pdf_r.cell(45, 9, texto_pdf_seguro(f"{r[col_cant_inv]} {u_txt}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="C", fill=True)
-            pdf_r.set_font("helvetica", "", 9)
-            pdf_r.cell(48, 9, texto_pdf_seguro(f"{c_txt}"), 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
-
-    st.download_button(
-        "📥 DESCARGAR REPORTE DE INVENTARIO (PDF)",
-        data=bytes(pdf_r.output()),
-        file_name="inventario_que_rollo.pdf",
-        mime="application/pdf"
-    )
+        # --- REPORTE PDF DE INVENTARIO ---
+        st.divider()
+        st.download_button(
+            "📥 DESCARGAR REPORTE DE INVENTARIO (PDF)",
+            data=generar_pdf_inventario(df_inv),
+            file_name="inventario_que_rollo.pdf",
+            mime="application/pdf",
+            type="primary",
+        )
 
 
 # ==========================================
 #   PESTAÑA 4: FINANZAS Y RENTABILIDAD (SOLO ADMIN)
 # ==========================================
-if ES_ADMIN:
+if ES_ADMIN and tab_finanzas is not None:
     with tab_finanzas:
+        # --- PANEL DE CONTROL DE PERMISOS DE COCINA PARA EL EQUIPO ---
+        with st.expander("🔐 Panel de Accesos a Inventario y Cocina (Control Admin)", expanded=False):
+            st.caption("Habilita o deshabilita qué integrantes pueden ver la pestaña **📦 INVENTARIO Y COCINA**. Tú y Nelly siempre tienen acceso.")
+            with st.form("form_permisos_cocina"):
+                nuevos_permisos = {}
+                for u_nom, info_eq in EQUIPO_QUERROLLO.items():
+                    if info_eq["rol"] in ["admin", "produccion"]:
+                        st.checkbox(f"✅ {u_nom} (Acceso permanente)", value=True, disabled=True, key=f"perm_fix_{u_nom}")
+                    else:
+                        actual_si = tiene_acceso_cocina(u_nom)
+                        nuevos_permisos[u_nom] = st.checkbox(f"Permitir acceso a Cocina a **{u_nom}**", value=actual_si, key=f"perm_chk_{u_nom}")
+
+                if st.form_submit_button("💾 GUARDAR PERMISOS DEL EQUIPO", type="primary"):
+                    if sheet_permisos:
+                        vals_p = sheet_permisos.get_all_values()
+                        for u_target, habilitado in nuevos_permisos.items():
+                            valor_txt = "SI" if habilitado else "NO"
+                            encontrado_p = False
+                            for r_i, fila_p in enumerate(vals_p[1:], start=2):
+                                if fila_p and str(fila_p[0]).strip() == u_target:
+                                    sheet_permisos.update_cell(r_i, 2, valor_txt)
+                                    sheet_permisos.update_cell(r_i, 3, st.session_state["user_name"])
+                                    encontrado_p = True
+                                    break
+                            if not encontrado_p:
+                                sheet_permisos.append_row([u_target, valor_txt, st.session_state["user_name"]])
+                        st.cache_data.clear()
+                        st.success("✅ Permisos de Cocina actualizados.")
+                        st.rerun()
+
         f_h1, f_h2 = st.columns([8, 1])
         f_h1.subheader("📊 Panel Financiero y Rentabilidad")
         with f_h2:
@@ -2258,23 +2292,21 @@ if ES_ADMIN:
         col_g_cant = buscar_columna(df_g, ["Cantidad"])
         col_g_fecha = buscar_columna(df_g, ["Fecha"])
 
-        # --- META DE 100 ROLES PARA FINANCIAR EL STAND ---
-        roles_hist_vendidos = 0.0
+        # --- META DE 100 ROLES PARA EL STAND ---
+        roles_acumulados_meta = 0
         if not df_v.empty and col_v_cant:
-            df_v_hist_ok = df_v.copy()
+            df_meta = df_v.copy()
+            df_meta["Cant_num"] = limpiar_numero_serie(df_meta[col_v_cant])
             if col_v_estado:
-                est_all = df_v_hist_ok[col_v_estado].apply(normalizar_texto)
-                df_v_hist_ok = df_v_hist_ok[~est_all.isin(["cancelado", "apartado"])]
-            roles_hist_vendidos = float(limpiar_numero_serie(df_v_hist_ok[col_v_cant]).sum())
+                est_m = df_meta[col_v_estado].apply(normalizar_texto)
+                df_meta = df_meta[~est_m.isin(["cancelado", "apartado"])]
+            roles_acumulados_meta = int(df_meta["Cant_num"].sum())
 
-        pct_meta = min(1.0, roles_hist_vendidos / float(META_ROLES_STAND))
-        st.markdown("#### 🎯 Progreso Meta de 100 Roles (Financiamiento Stand $2,500)")
-        st.progress(
-            pct_meta,
-            text=f"Llevas {int(roles_hist_vendidos)} de {META_ROLES_STAND} roles vendidos ({int(pct_meta * 100)}% de la meta)"
-        )
+        pct_meta = min(1.0, roles_acumulados_meta / float(META_ROLES_STAND))
+        st.markdown(f"#### 🎯 Meta del Proyecto: {roles_acumulados_meta} / {META_ROLES_STAND} Roles Vendidos (Financiamiento del Stand ${PRESUPUESTO_STAND:,.0f})")
+        st.progress(pct_meta, text=f"Avance de la Meta de 100 Roles: {int(pct_meta * 100)}%")
+
         st.divider()
-
         periodo = st.radio(
             "🗓️ Filtrar análisis por periodo:",
             ["Todo el historial", "Hoy", "Últimos 7 días", "Este mes"],
@@ -2286,17 +2318,13 @@ if ES_ADMIN:
         def filtrar_por_fecha(df, col_f):
             if df.empty or not col_f or periodo == "Todo el historial":
                 return df
-            fechas_dt = pd.to_datetime(df[col_f].astype(str).str.split(" ").str[0], dayfirst=True, errors="coerce")
-            mask_nat = fechas_dt.isna()
-            if mask_nat.any():
-                fechas_dt[mask_nat] = pd.to_datetime(df.loc[mask_nat, col_f].astype(str).str.split(" ").str[0], errors="coerce")
-            fechas_date = fechas_dt.dt.date
+            fechas_date = df[col_f].apply(parsear_fecha_segura)
             if periodo == "Hoy":
                 return df[fechas_date == hoy]
             elif periodo == "Últimos 7 días":
-                return df[fechas_date >= (hoy - datetime.timedelta(days=7))]
+                return df[fechas_date.apply(lambda d: d is not None and d >= (hoy - datetime.timedelta(days=7)))]
             elif periodo == "Este mes":
-                return df[(fechas_dt.dt.month == hoy.month) & (fechas_dt.dt.year == hoy.year)]
+                return df[fechas_date.apply(lambda d: d is not None and d.month == hoy.month and d.year == hoy.year)]
             return df
 
         df_v_filt = filtrar_por_fecha(df_v, col_v_fecha)
@@ -2341,78 +2369,76 @@ if ES_ADMIN:
 
             if col_g_cat and col_g_prod and col_g_cant:
                 cat_all_norm = df_g_work[col_g_cat].apply(normalizar_texto)
-                df_m = df_g_work[cat_all_norm == "merma"].copy()
+                df_m = df_g_work[
+                    (cat_all_norm == "merma") &
+                    (df_g_work[col_g_prod].astype(str).str.contains("Rol|Masa", case=False, na=False))
+                ].copy()
                 if not df_m.empty:
                     piezas_mermadas = float(limpiar_numero_serie(df_m[col_g_cant]).sum())
                     ingreso_perdido_merma = piezas_mermadas * PRECIO_PIEZA_DEFAULT
 
         utilidad_bruta = ingresos_totales - gastos_totales
 
-        # --- KPIs PRINCIPALES EN 2 FILAS ---
-        k1, k2, k3 = st.columns(3)
-        k1.metric("💰 Ingresos Cobrados", f"${ingresos_totales:,.2f}")
-        k2.metric("💸 Gastos Reales", f"${gastos_totales:,.2f}")
-        k3.metric("📈 Utilidad Bruta", f"${utilidad_bruta:,.2f}")
+        # --- KPIs EN 2 FILAS DE 3 COLUMNAS (NUNCA SE RECORTAN CON "...") ---
+        r1_c1, r1_c2, r1_c3 = st.columns(3)
+        r1_c1.metric("💰 Ingresos Cobrados", f"${ingresos_totales:,.2f}")
+        r1_c2.metric("💸 Gastos Reales", f"${gastos_totales:,.2f}")
+        r1_c3.metric("📈 Utilidad Bruta", f"${utilidad_bruta:,.2f}")
 
-        st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+        r2_c1, r2_c2, r2_c3 = st.columns(3)
+        r2_c1.metric("⏳ Por Cobrar (Apartados)", f"${monto_apartado:,.2f}")
+        r2_c2.metric("🧾 Ticket Promedio", f"${ticket_promedio:,.2f}")
+        r2_c3.metric("🥐 Roles Vendidos", f"{int(unidades_vendidas_total)} pzas")
 
-        k4, k5, k6 = st.columns(3)
-        k4.metric("⏳ Por Cobrar (Apartados)", f"${monto_apartado:,.2f}")
-        k5.metric("🧾 Ticket Promedio", f"${ticket_promedio:,.2f}")
-        k6.metric("🥐 Roles Vendidos", f"{int(unidades_vendidas_total)} pzas")
-
-        # --- PREPARAR TABLAS RESUMEN PARA GRÁFICAS Y PDF ---
-        caja_mp = pd.DataFrame()
+        desglose_mp_lista = []
         if not df_v_activas.empty and col_v_mp:
-            caja_mp = df_v_activas.groupby(col_v_mp, as_index=False)["Total_num"].sum()
+            caja_mp_tmp = df_v_activas.groupby(col_v_mp, as_index=False)["Total_num"].sum()
+            desglose_mp_lista = [(r[col_v_mp], float(r["Total_num"])) for _, r in caja_mp_tmp.iterrows()]
 
-        unid_prod = pd.DataFrame()
+        top_sabores_lista = []
         if not df_v_activas.empty and col_v_prod:
-            unid_prod = df_v_activas.groupby(col_v_prod, as_index=False)["Cant_num"].sum().sort_values("Cant_num", ascending=False)
+            top_tmp = df_v_activas.groupby(col_v_prod, as_index=False)["Cant_num"].sum().sort_values("Cant_num", ascending=False)
+            top_sabores_lista = [(r[col_v_prod], float(r["Cant_num"])) for _, r in top_tmp.iterrows()]
 
-        fuga_cat = pd.DataFrame()
-        if not df_g_reales.empty and col_g_cat:
-            fuga_cat = df_g_reales.groupby(col_g_cat, as_index=False)["Costo_num"].sum()
-
-        # --- BOTONES DE DESCARGA DE REPORTE FINANCIERO ---
-        st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
-        r_col1, r_col2 = st.columns(2)
-        pdf_fin_bytes = generar_pdf_reporte_finanzas(
+        st.markdown("")
+        rep_c1, rep_c2 = st.columns(2)
+        pdf_finanzas_bytes = generar_pdf_finanzas(
             periodo, ingresos_totales, gastos_totales, utilidad_bruta,
             monto_apartado, ticket_promedio, unidades_vendidas_total,
-            caja_mp, unid_prod, fuga_cat, piezas_mermadas, ingreso_perdido_merma
+            piezas_mermadas, ingreso_perdido_merma,
+            desglose_mp_lista, top_sabores_lista
         )
-        r_col1.download_button(
-            label=f"📥 DESCARGAR REPORTE FINANCIERO ({periodo.upper()}) - PDF",
-            data=pdf_fin_bytes,
+        rep_c1.download_button(
+            label=f"📥 DESCARGAR REPORTE FINANCIERO ({periodo}) — PDF",
+            data=pdf_finanzas_bytes,
             file_name=f"reporte_finanzas_{normalizar_texto(periodo).replace(' ', '_')}.pdf",
             mime="application/pdf",
             type="primary",
             use_container_width=True,
         )
-        if not df_v_filt.empty:
-            csv_ventas = df_v_filt.to_csv(index=False).encode("utf-8-sig")
-            r_col2.download_button(
-                label="📊 EXPORTAR VENTAS DEL PERIODO (CSV / EXCEL)",
-                data=csv_ventas,
-                file_name=f"ventas_{normalizar_texto(periodo).replace(' ', '_')}.csv",
-                mime="text/csv",
-                use_container_width=True,
-            )
+        csv_ventas = df_v_filt.to_csv(index=False).encode("utf-8-sig") if not df_v_filt.empty else b""
+        rep_c2.download_button(
+            label=f"📊 EXPORTAR VENTAS ({periodo}) — CSV",
+            data=csv_ventas,
+            file_name=f"ventas_{normalizar_texto(periodo).replace(' ', '_')}.csv",
+            mime="text/csv",
+            use_container_width=True,
+            disabled=df_v_filt.empty,
+        )
 
         if piezas_mermadas > 0:
             st.warning(
-                f"📉 Merma registrada en el periodo: **{int(piezas_mermadas)} rol(es)** "
+                f"📉 Merma registrada en el periodo: **{int(piezas_mermadas)} rol(es)/equiv.** "
                 f"(equivale a **${ingreso_perdido_merma:,.2f}** dejados de percibir a ${PRECIO_PIEZA_DEFAULT:.0f} c/u)."
             )
 
         # --- CORTE DE CAJA POR MÉTODO DE PAGO ---
         st.divider()
         st.markdown("#### 💵 Desglose de Caja (Efectivo vs Transferencia vs Tarjeta)")
-        if not caja_mp.empty:
-            cols_mp = st.columns(len(caja_mp))
-            for idx, row in caja_mp.iterrows():
-                cols_mp[idx].metric(f"💳 {row[col_v_mp]}", f"${row['Total_num']:,.2f}")
+        if desglose_mp_lista:
+            cols_mp = st.columns(len(desglose_mp_lista))
+            for idx, (mp_nom, mp_val) in enumerate(desglose_mp_lista):
+                cols_mp[idx].metric(f"💳 {mp_nom}", f"${mp_val:,.2f}")
         else:
             st.info("Aún no hay ventas cobradas en este periodo.")
 
@@ -2428,13 +2454,14 @@ if ES_ADMIN:
                 folio_a_cobrar = c_cob1.selectbox("Selecciona un folio apartado para marcar como PAGADO:", df_v_apartados[col_v_folio].tolist())
                 if c_cob2.button("✅ COBRAR APARTADO", type="primary", use_container_width=True):
                     todas_filas = obtener_ventas_historial()
+                    obj_c = normalizar_folio(folio_a_cobrar)
                     for idx_f, fila_f in enumerate(todas_filas[1:], start=2):
-                        if fila_f and normalizar_folio(fila_f[0]) == normalizar_folio(folio_a_cobrar):
+                        if fila_f and normalizar_folio(fila_f[0]) == obj_c:
                             tot_f = float(str(fila_f[5]).replace("$", "").replace(",", "")) if len(fila_f) > 5 and fila_f[5] else 0.0
                             sheet_v.update_cell(idx_f, 10, tot_f)
                             sheet_v.update_cell(idx_f, 11, "ACTIVA")
                             st.cache_data.clear()
-                            st.success(f"✅ Folio #{normalizar_folio(folio_a_cobrar)} marcado como PAGADO.")
+                            st.success(f"✅ Folio #{obj_c} marcado como PAGADO.")
                             st.rerun()
 
         # --- SIMULADOR DE RENTABILIDAD ---
@@ -2444,27 +2471,23 @@ if ES_ADMIN:
         with sim_h2:
             boton_info(
                 "Simulador de Margen (Costeo Real Qué Rollo)",
-                "Según el costeo del proyecto, el costo base con empaque (caja + sticker) es $18.23 "
-                "y con toppings va de $21.14 a $23.02 (promedio $21.23 por rol)."
+                "Según tu costeo oficial: receta base ($11.26) + empaque caja y sticker ($6.97) = $18.23 base, y con toppings el promedio es $21.23 por rol."
             )
 
         costo_unit_est = st.number_input(
-            "Costo unitario estimado de producir 1 rol con empaque ($)",
+            "Costo unitario estimado de producir 1 rol ($)",
             min_value=0.0,
-            step=0.5,
-            value=COSTO_UNITARIO_PROMEDIO
+            step=1.0,
+            value=COSTO_PROMEDIO_ROL
         )
         cogs_estimado = unidades_vendidas_total * costo_unit_est
         ganancia_neta_est = ingresos_totales - cogs_estimado
         margen_pct = (ganancia_neta_est / ingresos_totales * 100) if ingresos_totales > 0 else 0.0
 
-        s1, s2 = st.columns(2)
-        s1.metric("🥐 Piezas Vendidas", f"{int(unidades_vendidas_total)}")
-        s2.metric("🏭 Costo Estimado (COGS)", f"${cogs_estimado:,.2f}")
-        st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
-        s3, s4 = st.columns(2)
-        s3.metric("💎 Ganancia Neta Est.", f"${ganancia_neta_est:,.2f}")
-        s4.metric("📊 Margen Neto", f"{margen_pct:.1f}%")
+        s1, s2, s3 = st.columns(3)
+        s1.metric("🏭 Costo Estimado (COGS)", f"${cogs_estimado:,.2f}")
+        s2.metric("💎 Ganancia Neta Est.", f"${ganancia_neta_est:,.2f}")
+        s3.metric("📊 Margen Neto", f"{margen_pct:.1f}%")
 
         # --- GRÁFICAS ---
         st.divider()
@@ -2482,8 +2505,9 @@ if ES_ADMIN:
                 st.info("Sin ventas cobradas para graficar por día.")
 
         with g_col2:
-            st.markdown("**Top Productos y Combos (Unidades)**")
-            if not unid_prod.empty:
+            st.markdown("**Top Sabores / Combos (Unidades)**")
+            if not df_v_activas.empty and col_v_prod:
+                unid_prod = df_v_activas.groupby(col_v_prod, as_index=False)["Cant_num"].sum().sort_values("Cant_num", ascending=False)
                 st.bar_chart(data=unid_prod, x=col_v_prod, y="Cant_num", color=HEX_ROSA)
             else:
                 st.info("Sin datos de productos vendidos.")
@@ -2491,21 +2515,33 @@ if ES_ADMIN:
         g_col3, g_col4 = st.columns(2)
         with g_col3:
             st.markdown("**Ingresos por Método de Pago ($)**")
-            if not caja_mp.empty:
+            if not df_v_activas.empty and col_v_mp:
+                caja_mp = df_v_activas.groupby(col_v_mp, as_index=False)["Total_num"].sum()
                 st.bar_chart(data=caja_mp, x=col_v_mp, y="Total_num", color=HEX_CANELA)
             else:
                 st.info("Sin datos de métodos de pago.")
 
         with g_col4:
             st.markdown("**Gastos por Categoría (Solo Costo > $0)**")
-            if not fuga_cat.empty:
+            if not df_g_reales.empty and col_g_cat:
+                fuga_cat = df_g_reales.groupby(col_g_cat, as_index=False)["Costo_num"].sum()
                 st.bar_chart(data=fuga_cat, x=col_g_cat, y="Costo_num", color=HEX_CAFE)
             else:
                 st.info("Sin gastos con costo mayor a $0 en este periodo.")
 
-        # --- CONTROL DE DEUDA / CAPITAL INICIAL ---
+        # --- AUDITORÍA DE MERMAS Y CORTESÍAS ---
         st.divider()
-        st.markdown("#### 🏦 Control de Deuda / Recuperación de Inversión ($3,500)")
+        st.markdown("#### 🔍 Auditoría de Mermas y Cortesías")
+        if not df_g.empty and col_g_cat:
+            df_aud_mc = df_g[df_g[col_g_cat].apply(normalizar_texto).isin(["merma", "cortesia"])].copy()
+            if not df_aud_mc.empty:
+                st.dataframe(df_aud_mc.iloc[::-1].reset_index(drop=True), use_container_width=True)
+            else:
+                st.info("No hay mermas ni cortesías registradas todavía.")
+
+        # --- CONTROL DE DEUDA ---
+        st.divider()
+        st.markdown("#### 🏦 Control de Deuda / Recuperación de Inversión")
         try:
             df_deudas = obtener_df("Deudas")
             if not df_deudas.empty:
@@ -2515,7 +2551,7 @@ if ES_ADMIN:
                 col_ab = buscar_columna(df_deudas, ["Abonos Pagados"])
                 col_sa = buscar_columna(df_deudas, ["Saldo Pendiente"])
 
-                acreedor = str(fila_deuda[col_ac]) if col_ac else "Capital Inicial Equipo"
+                acreedor = str(fila_deuda[col_ac]) if col_ac else "Inversión Inicial"
                 monto_orig = float(str(fila_deuda[col_mo]).replace("$", "").replace(",", "") or 0) if col_mo else 0.0
                 abonos = float(str(fila_deuda[col_ab]).replace("$", "").replace(",", "") or 0) if col_ab else 0.0
                 saldo = float(str(fila_deuda[col_sa]).replace("$", "").replace(",", "") or 0) if col_sa else max(0.0, monto_orig - abonos)
@@ -2544,13 +2580,12 @@ if ES_ADMIN:
                 elif saldo <= 0 and monto_orig > 0:
                     st.success("🎉 ¡Inversión / deuda liquidada al 100%!")
             else:
-                st.info("Agrega una fila en la pestaña 'Deudas' de Google Sheets para controlar la recuperación del capital inicial.")
+                st.info("Agrega una fila en la pestaña 'Deudas' de Google Sheets para controlar tu inversión inicial.")
         except Exception as e:
             st.info(f"Revisa la pestaña 'Deudas' en tu Google Sheet: {e}")
 
-        # --- VERIFICADOR DE DATOS Y AUDITORÍA DE MERMAS ---
-        with st.expander("🔍 Auditoría de Ventas, Gastos y Mermas"):
-            st.write("**Últimas ventas registradas (con quién las registró):**")
-            st.dataframe(df_v.tail(15) if not df_v.empty else pd.DataFrame(), use_container_width=True)
-            st.write("**Últimos gastos y mermas:**")
-            st.dataframe(df_g.tail(15) if not df_g.empty else pd.DataFrame(), use_container_width=True)
+        with st.expander("🔍 Ver tabla cruda de Ventas y Gastos (para auditoría rápida)"):
+            st.write("**Últimas ventas registradas:**")
+            st.dataframe(df_v.tail(10) if not df_v.empty else pd.DataFrame(), use_container_width=True)
+            st.write("**Últimos gastos registrados:**")
+            st.dataframe(df_g.tail(10) if not df_g.empty else pd.DataFrame(), use_container_width=True)
