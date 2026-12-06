@@ -9,6 +9,8 @@ import os
 import base64
 import unicodedata
 import urllib.parse
+import random
+import time
 from oauth2client.service_account import ServiceAccountCredentials
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
@@ -329,6 +331,45 @@ def inyectar_estilo_querollo():
         }}
         .qr-wa-btn:hover {{
             background-color: #1EBE5D;
+        }}
+        .qr-step-pill {{
+            display: inline-block;
+            background-color: {HEX_CAFE};
+            color: {HEX_CREMA};
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 800;
+            letter-spacing: 0.8px;
+            margin-bottom: 6px;
+        }}
+        .qr-ref-box {{
+            background-color: #FFF3B0;
+            border: 3px dashed {HEX_CAFE};
+            border-radius: 12px;
+            padding: 10px 14px;
+            text-align: center;
+            margin: 8px 0 10px 0;
+        }}
+        .qr-progress-box {{
+            background-color: #FFFFFF;
+            border: 3px solid {HEX_CAFE};
+            border-radius: 14px;
+            padding: 10px 14px;
+            box-shadow: 4px 4px 0px {HEX_CAFE};
+            margin-bottom: 12px;
+        }}
+        /* Botones táctiles + y - más grandes y fáciles de tocar en celular */
+        button[data-testid="stNumberInputStepUp"], button[data-testid="stNumberInputStepDown"] {{
+            background-color: {HEX_ROSA_CLARO} !important;
+            color: {HEX_CAFE} !important;
+            border-left: 2px solid {HEX_CAFE} !important;
+            font-weight: 900 !important;
+            min-width: 38px !important;
+        }}
+        button[data-testid="stNumberInputStepUp"]:hover, button[data-testid="stNumberInputStepDown"]:hover {{
+            background-color: {HEX_CANELA} !important;
+            color: #FFFFFF !important;
         }}
         </style>
         """,
@@ -695,20 +736,54 @@ def calcular_custodia_equipo(df_entregas):
     return resumen
 
 
-def construir_link_whatsapp(telefono_raw, folio, cliente, total, metodo_pago, estado, producto):
+def generar_codigo_transferencia():
+    """Genera un concepto corto y compatible con todos los bancos en México (ej. 'roles 482')."""
+    return f"roles {random.randint(100, 999)}"
+
+
+def ejecutar_con_reintento(func, *args, max_intentos=3, **kwargs):
+    """Protege llamadas a Google Sheets contra errores temporales o límites de cuota (429)."""
+    ultimo_error = None
+    for intento in range(max_intentos):
+        try:
+            return func(*args, **kwargs)
+        except Exception as e:
+            ultimo_error = e
+            if intento < max_intentos - 1:
+                time.sleep(0.8 * (intento + 1))
+    raise ultimo_error
+
+
+def obtener_ultimo_desglose_vendedor(df_entregas, usuario):
+    """Obtiene el último detalle de sabores entregado y confirmado al vendedor."""
+    if df_entregas.empty or "Tipo" not in df_entregas.columns:
+        return ""
+    filtro = df_entregas[
+        (df_entregas["Tipo"].astype(str).str.strip().str.upper() == "SALIDA_COCINA") &
+        (df_entregas["Recibe_A"].astype(str).str.strip() == usuario) &
+        (df_entregas["Estado"].astype(str).str.strip().str.upper() == "CONFIRMADA")
+    ]
+    if filtro.empty:
+        return ""
+    return str(filtro.iloc[-1].get("Detalle_Sabores", "")).strip()
+
+
+def construir_link_whatsapp(telefono_raw, folio, cliente, total, metodo_pago, estado, producto, ref_transfer=""):
     digitos = "".join(ch for ch in str(telefono_raw or "") if ch.isdigit())
     if len(digitos) == 10:
         digitos = "52" + digitos
 
     cli_txt = cliente.strip() if cliente and cliente.strip() else "cliente"
     if estado == "APARTADO" and metodo_pago == "Transferencia":
+        linea_ref = f"- Concepto (importante): {ref_transfer}\n" if ref_transfer else ""
         mensaje = (
             f"Hola {cli_txt}! Te saludamos de *Que Rollo*.\n"
             f"Aqui te enviamos tu comprobante en PDF del pedido *#{folio}* (apartado pendiente de transferencia).\n\n"
             f"*Datos para transferir (${int(round(total)):,}):*\n"
             f"- CLABE: {DATOS_TRANSFERENCIA['clabe']}\n"
             f"- Beneficiario: {DATOS_TRANSFERENCIA['beneficiario']}\n"
-            f"- Institucion: {DATOS_TRANSFERENCIA['institucion']}\n\n"
+            f"- Institucion: {DATOS_TRANSFERENCIA['institucion']}\n"
+            f"{linea_ref}\n"
             f"En cuanto nos compartas tu comprobante lo confirmamos. Gracias por tu compra! @querollovhsa"
         )
     else:
@@ -798,7 +873,7 @@ class TicketQueRollo(FPDF):
 def generar_pdf_ticket(
     folio, semana, fecha, cliente, cantidad, total, promedio,
     metodo_pago, pago_con, cambio, estado, producto="Rol Clásico",
-    items_lista=None, atendio=""
+    items_lista=None, atendio="", ref_transfer=""
 ):
     pdf = TicketQueRollo()
     pdf.set_auto_page_break(auto=False)
@@ -844,7 +919,8 @@ def generar_pdf_ticket(
     pdf.set_xy(19, 83)
     pdf.set_font("helvetica", "B", 9.5)
     pdf.set_text_color(*COLOR_CAFE_OSCURO)
-    pdf.cell(170, 6, texto_pdf_seguro(f"Metodo de pago: {metodo_pago.upper()}"), border=0)
+    ref_pdf_txt = f"   |   Concepto: {ref_transfer}" if (metodo_pago == "Transferencia" and ref_transfer) else ""
+    pdf.cell(170, 6, texto_pdf_seguro(f"Metodo de pago: {metodo_pago.upper()}{ref_pdf_txt}"), border=0)
 
     # --- TARJETA 2: DETALLE DE PRODUCTOS ---
     filas_items = items_lista if items_lista else [{
@@ -896,12 +972,16 @@ def generar_pdf_ticket(
         pdf.cell(92, 6, texto_pdf_seguro("DATOS PARA TRANSFERIR"), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.set_font("helvetica", "", 9)
         pdf.set_x(19)
-        pdf.cell(92, 6, texto_pdf_seguro(f"Banco: {DATOS_TRANSFERENCIA['institucion']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.cell(92, 5.5, texto_pdf_seguro(f"Banco: {DATOS_TRANSFERENCIA['institucion']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.set_x(19)
-        pdf.cell(92, 6, texto_pdf_seguro(f"Titular: {DATOS_TRANSFERENCIA['beneficiario']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_font("helvetica", "B", 9.5)
+        pdf.cell(92, 5.5, texto_pdf_seguro(f"Titular: {DATOS_TRANSFERENCIA['beneficiario']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("helvetica", "B", 9.2)
         pdf.set_x(19)
-        pdf.cell(92, 7, texto_pdf_seguro(f"CLABE: {DATOS_TRANSFERENCIA['clabe']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.cell(92, 6, texto_pdf_seguro(f"CLABE: {DATOS_TRANSFERENCIA['clabe']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        if ref_transfer:
+            pdf.set_text_color(*COLOR_ROSA)
+            pdf.set_x(19)
+            pdf.cell(92, 6, texto_pdf_seguro(f"CONCEPTO OBLIGATORIO: {ref_transfer}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     else:
         pdf.tarjeta_brutal(14, y_inf, 102, 46, COLOR_ROSA_CLARO)
         pdf.set_xy(19, y_inf + 5)
@@ -1169,6 +1249,8 @@ with tab_ventas:
         st.session_state["pos_pago_con"] = 0
         st.session_state["pos_transf_ok"] = False
         st.session_state["pos_tipo_pedido"] = "⚡ Venta Inmediata (De mi stock en mano)"
+        st.session_state["pos_tx_id"] = datetime.datetime.now().strftime("%Y%m%d%H%M%S%f")
+        st.session_state["pos_ref_transfer"] = generar_codigo_transferencia()
         for s in SABORES_MENU:
             st.session_state[f"qty_rol_{s}"] = 0
         for cf in SABORES_CAFE:
@@ -1179,18 +1261,27 @@ with tab_ventas:
 
     if "pos_pago_con" not in st.session_state:
         st.session_state["pos_pago_con"] = 0
+    if "pos_tx_id" not in st.session_state:
+        st.session_state["pos_tx_id"] = datetime.datetime.now().strftime("%Y%m%d%H%M%S%f")
+    if "pos_ref_transfer" not in st.session_state:
+        st.session_state["pos_ref_transfer"] = generar_codigo_transferencia()
+    if "last_processed_tx_id" not in st.session_state:
+        st.session_state["last_processed_tx_id"] = None
 
     def solicitar_limpieza_pos():
         st.session_state["reset_pos_flag"] = True
+
+    def regenerar_ref_transfer():
+        st.session_state["pos_ref_transfer"] = generar_codigo_transferencia()
 
     h_col1, h_col2 = st.columns([8, 1])
     h_col1.subheader(f"💰 Punto de Venta — Atiende: {st.session_state['user_name']}")
     with h_col2:
         boton_info(
-            "Cobro rápido de múltiples productos y pedidos anticipados",
-            "• Pon directamente la cantidad (0, 1, 2...) junto a cada sabor de rol, combo o café que pida el cliente y cobra todo junto.\n"
-            "• Venta Inmediata: Solo permite vender los roles que ya confirmaste en tu custodia.\n"
-            "• Pedido Anticipado a Cocina: Si un cliente te encarga roles para otro día y no los tienes en mano, envíalo directo a Producción para que Nelly o Juan Ángel lo aprueben."
+            "Cobro en 2 pasos (Cero enredos)",
+            "1. A la izquierda elige los sabores con los botones + y -.\n"
+            "2. A la derecha revisa el Total, toca el Método de Pago justo debajo y confirma.\n"
+            "• Si el cliente paga por Transferencia, pídele poner el concepto corto (ej. 'roles 482') para verificar en 1 segundo."
         )
 
     df_ent_live = obtener_df("Entregas")
@@ -1198,19 +1289,38 @@ with tab_ventas:
     mi_custodia = custodia_live.get(st.session_state["user_name"], {})
     mis_roles_en_mano = mi_custodia.get("en_mano", 0)
     mis_pendientes_aceptar = mi_custodia.get("pendientes_aceptar", 0)
+    mis_recibidos = mi_custodia.get("recibidos", 0)
+    mis_vendidos = mi_custodia.get("vendidos", 0)
+    ultimo_desglose = obtener_ultimo_desglose_vendedor(df_ent_live, st.session_state["user_name"])
+
+    # --- SEMÁFORO DE STOCK Y BARRA MOTIVACIONAL DEL VENDEDOR ---
+    if mis_roles_en_mano <= 0:
+        bg_mano, ico_mano, msg_mano = "#FFD6D6", "🔴", "SIN ROLES EN MANO — Confirma entregas o haz pedido anticipado"
+    elif mis_roles_en_mano <= 3:
+        bg_mano, ico_mano, msg_mano = "#FFD6A5", "🟠", f"QUEDAN POCOS — {mis_roles_en_mano} rol(es) en tu mano"
+    else:
+        bg_mano, ico_mano, msg_mano = "#CAFFBF", "🟢", f"LISTO PARA VENDER — {mis_roles_en_mano} roles en tu mano"
 
     b_col1, b_col2 = st.columns(2)
     with b_col1:
-        st.markdown(
-            f"<div class='qr-badge' style='background:{HEX_LILA};'>🎒 DISPONIBLES EN TU MANO: {mis_roles_en_mano} roles</div>",
-            unsafe_allow_html=True,
-        )
+        st.markdown(f"<div class='qr-badge' style='background:{bg_mano};'>{ico_mano} {msg_mano}</div>", unsafe_allow_html=True)
     with b_col2:
         if PUEDE_VER_COCINA:
             color_sem = "#CAFFBF" if stock_base_global > 6 else ("#FFD6A5" if stock_base_global > 0 else "#FFADAD")
             st.markdown(f"<div class='qr-badge' style='background:{color_sem};'>🏭 BODEGA CENTRAL: {stock_base_global} roles</div>", unsafe_allow_html=True)
         else:
-            st.markdown(f"<div class='qr-badge' style='background:#CAFFBF;'>💵 TU EFECTIVO POR ENTREGAR: ${mi_custodia.get('efectivo_pendiente', 0.0):,.0f}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='qr-badge' style='background:#D4F8E8;'>💵 TU EFECTIVO POR ENTREGAR: ${mi_custodia.get('efectivo_pendiente', 0.0):,.0f}</div>", unsafe_allow_html=True)
+
+    if mis_recibidos > 0:
+        avance_charola = min(1.0, max(0.0, mis_vendidos / float(mis_recibidos)))
+        pct_charola = int(avance_charola * 100)
+        texto_animo = "🔥 ¡Charola casi vacía, excelente ritmo!" if pct_charola >= 75 and mis_roles_en_mano > 0 else (
+            "🏆 ¡Charola agotada al 100%!" if mis_roles_en_mano == 0 else f"🚀 Llevas {mis_vendidos} de {mis_recibidos} roles vendidos ({pct_charola}%)"
+        )
+        st.progress(avance_charola, text=texto_animo)
+
+    if ultimo_desglose and mis_roles_en_mano > 0:
+        st.caption(f"🎒 **Sabores de tu última entrega confirmada:** {ultimo_desglose}")
 
     if mis_pendientes_aceptar > 0:
         st.warning(
@@ -1238,8 +1348,9 @@ with tab_ventas:
             st.session_state.pop("ultimo_ticket", None)
             st.rerun()
 
-    col_izq, col_der = st.columns([1.3, 1])
+    col_izq, col_der = st.columns([1.25, 1.05])
     with col_izq:
+        st.markdown("<div class='qr-step-pill'>PASO 1 • CLIENTE Y PRODUCTOS</div>", unsafe_allow_html=True)
         tipo_pedido_pos = st.radio(
             "📌 Modalidad del Pedido:",
             ["⚡ Venta Inmediata (De mi stock en mano)", "📅 Pedido Anticipado a Cocina (Para entregar otro día)"],
@@ -1257,8 +1368,8 @@ with tab_ventas:
         else:
             fecha_entrega_encargo = ""
 
-        # --- SELECTOR RÁPIDO MULTI-ARTÍCULO SIN CARRITO ---
-        st.markdown("#### 🥐 1. Roles Individuales ($55 c/u)")
+        # --- SELECTOR RÁPIDO MULTI-ARTÍCULO ---
+        st.markdown("#### 🥐 Roles Individuales ($55 c/u)")
         cols_roles = st.columns(2)
         items_a_cobrar = []
         for idx_r, sab in enumerate(SABORES_MENU):
@@ -1273,7 +1384,7 @@ with tab_ventas:
                         "roles": int(q_r),
                     })
 
-        with st.expander("☕ 2. Promo Rol + Café ($95) y Cafés Individuales ($55)", expanded=False):
+        with st.expander("☕ Promo Rol + Café ($95) y Cafés Individuales ($55)", expanded=False):
             st.markdown("**Promo Combo: 1 Rol + 1 Café ($95)**")
             cc1, cc2, cc3 = st.columns([1.3, 1.3, 0.9])
             c_rol_sel = cc1.selectbox("Rol del combo", SABORES_MENU, key="combo_rol_sel")
@@ -1303,26 +1414,96 @@ with tab_ventas:
                             "roles": 0,
                         })
 
-        if not es_pedido_anticipado:
-            c_mp, c_est = st.columns(2)
-            metodo_pago = c_mp.selectbox("💳 Método de Pago", ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"], key="pos_metodo")
-            estado_pedido = c_est.selectbox("📌 Estado del Pedido", ["ACTIVA", "APARTADO"], key="pos_estado")
-        else:
-            metodo_pago = st.selectbox("💳 Método de Pago (si deja anticipo o apartado)", ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"], key="pos_metodo")
-            estado_pedido = "APARTADO"
-
     total_venta = sum(it["subtotal"] for it in items_a_cobrar)
     unidades_roles_descontar = sum(it["roles"] for it in items_a_cobrar)
     total_articulos = sum(it["cant"] for it in items_a_cobrar)
-    resumen_productos_str = " + ".join(f"{it['cant']}x {it['desc']}" for it in items_a_cobrar) if items_a_cobrar else "Selecciona productos"
+    resumen_productos_str = " + ".join(f"{it['cant']}x {it['desc']}" for it in items_a_cobrar) if items_a_cobrar else "Selecciona productos a la izquierda"
+    precio_promedio = total_venta / total_articulos if total_articulos > 0 else 0.0
 
-    estado_real_guardar = estado_pedido
-    if metodo_pago == "Transferencia" and not es_pedido_anticipado:
-        with col_izq:
+    # --- COLUMNA DERECHA: PASO 2 (TOTAL + MÉTODO DE PAGO JUSTO DEBAJO + COBRO) ---
+    with col_der:
+        st.markdown("<div class='qr-step-pill'>PASO 2 • TOTAL Y MÉTODO DE PAGO</div>", unsafe_allow_html=True)
+
+        # Leemos el método y estado previo para colorear la tarjeta del total en tiempo real (Semáforo Cognitivo)
+        metodo_prev = st.session_state.get("pos_metodo", "Efectivo")
+        estado_prev = st.session_state.get("pos_estado", "ACTIVA")
+        transf_ok_prev = st.session_state.get("pos_transf_ok", False)
+
+        if es_pedido_anticipado:
+            bg_total, txt_total, etiqueta_total = HEX_LILA, HEX_CAFE, "📅 PEDIDO ANTICIPADO A COCINA"
+        elif estado_prev == "APARTADO" or (metodo_prev == "Transferencia" and not transf_ok_prev):
+            bg_total, txt_total, etiqueta_total = HEX_LILA, HEX_CAFE, "⏳ APARTADO / PENDIENTE DE CONFIRMAR"
+        elif metodo_prev == "Transferencia":
+            bg_total, txt_total, etiqueta_total = "#2563EB", "#FFFFFF", "📲 TOTAL TRANSFERENCIA CONFIRMADA"
+        else:
+            bg_total, txt_total, etiqueta_total = HEX_CANELA, "#FFFFFF", "💰 TOTAL A COBRAR"
+
+        st.markdown(
+            f"""
+            <div class="qr-total-card" style="background:{bg_total}; color:{txt_total};">
+                <div style="font-size:0.88rem; font-weight:800; letter-spacing:1px;">{etiqueta_total}</div>
+                <div style="font-size:2.7rem; font-weight:900; line-height:1.15;">${int(round(total_venta)):,}</div>
+                <div style="font-size:0.85rem; font-weight:700; margin-top:4px;">
+                    {resumen_productos_str[:80]}
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if items_a_cobrar:
+            for it in items_a_cobrar:
+                st.write(f"• **{it['cant']}x** {it['desc']} = **${int(round(it['subtotal'])):,}**")
+
+        # --- MÉTODO DE PAGO JUSTO DEBAJO DEL MONTO (1 SOLO TOQUE) ---
+        metodo_pago = st.radio(
+            "💳 ¿Cómo paga el cliente?",
+            ["Efectivo", "Transferencia", "Tarjeta de crédito/débito"],
+            format_func=lambda x: {"Efectivo": "💵 Efectivo", "Transferencia": "📲 Transferencia", "Tarjeta de crédito/débito": "💳 Tarjeta"}.get(x, x),
+            horizontal=True,
+            key="pos_metodo",
+        )
+
+        if not es_pedido_anticipado:
+            estado_pedido = st.radio(
+                "📌 Estado del pago:",
+                ["ACTIVA", "APARTADO"],
+                format_func=lambda x: "✅ Pagado hoy" if x == "ACTIVA" else "⏳ Apartado (Por cobrar)",
+                horizontal=True,
+                key="pos_estado",
+            )
+        else:
+            estado_pedido = "APARTADO"
+
+        estado_real_guardar = estado_pedido
+        ref_transfer_actual = ""
+
+        # --- ZONA CONTEXTUAL: TRANSFERENCIA CON CONCEPTO CORTO ANTI-FRAUDE ---
+        if metodo_pago == "Transferencia" and not es_pedido_anticipado:
+            ref_transfer_actual = st.session_state["pos_ref_transfer"]
+            st.markdown(
+                f"""
+                <div class="qr-ref-box">
+                    <div style="font-size:0.82rem; font-weight:800; color:{HEX_CAFE};">
+                        🔑 PIDE AL CLIENTE PONER ESTE CONCEPTO EN SU TRANSFERENCIA:
+                    </div>
+                    <div style="font-size:1.7rem; font-weight:900; color:{HEX_ROSA}; letter-spacing:1px;">
+                        {ref_transfer_actual}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            c_ref1, c_ref2 = st.columns([2.2, 1])
+            with c_ref1:
+                st.code(ref_transfer_actual, language=None)
+            with c_ref2:
+                st.button("🔄 Otro", on_click=regenerar_ref_transfer, use_container_width=True, help="Genera un nuevo código corto de concepto")
+
             st.markdown(
                 f"""
                 <div class="qr-transfer-card">
-                    <div style="font-weight:900; color:{HEX_ROSA}; margin-bottom:6px;">📲 DATOS PARA TRANSFERENCIA</div>
+                    <div style="font-weight:900; color:{HEX_ROSA}; margin-bottom:4px;">🏦 DATOS BANCARIOS</div>
                     <div><b>Beneficiario:</b> {DATOS_TRANSFERENCIA['beneficiario']}</div>
                     <div><b>Institución:</b> {DATOS_TRANSFERENCIA['institucion']}</div>
                     <div><b>CLABE:</b> <code>{DATOS_TRANSFERENCIA['clabe']}</code></div>
@@ -1331,48 +1512,30 @@ with tab_ventas:
                 unsafe_allow_html=True,
             )
             st.code(DATOS_TRANSFERENCIA["clabe"], language=None)
+
             qr_uri = qr_base64()
             if qr_uri:
                 st.markdown(
                     f"""
-                    <div style="text-align:center; margin:8px 0;">
-                        <img src="{qr_uri}" style="max-width:200px; border:3px solid {HEX_CAFE}; border-radius:14px; box-shadow:4px 4px 0px {HEX_CAFE};">
+                    <div style="text-align:center; margin:6px 0;">
+                        <img src="{qr_uri}" style="max-width:190px; border:3px solid {HEX_CAFE}; border-radius:14px; box-shadow:4px 4px 0px {HEX_CAFE};">
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-            transferencia_confirmada = st.checkbox("✅ Ya verifiqué que cayó la transferencia", key="pos_transf_ok")
+
+            transferencia_confirmada = st.checkbox(
+                f"✅ Ya verifiqué en la app que cayó la transferencia con concepto '{ref_transfer_actual}'",
+                key="pos_transf_ok",
+            )
             if not transferencia_confirmada:
                 estado_real_guardar = "APARTADO"
-
-    precio_promedio = total_venta / total_articulos if total_articulos > 0 else 0.0
-
-    with col_der:
-        bg_total = HEX_CANELA if (estado_real_guardar == "ACTIVA" and not es_pedido_anticipado) else HEX_LILA
-        txt_total = "#FFFFFF" if (estado_real_guardar == "ACTIVA" and not es_pedido_anticipado) else HEX_CAFE
-        etiqueta_total = "PEDIDO ANTICIPADO A COCINA" if es_pedido_anticipado else ("TOTAL A COBRAR" if estado_real_guardar == "ACTIVA" else "TOTAL APARTADO")
-
-        st.markdown(
-            f"""
-            <div class="qr-total-card" style="background:{bg_total}; color:{txt_total};">
-                <div style="font-size:0.9rem; font-weight:800; letter-spacing:1px;">{etiqueta_total}</div>
-                <div style="font-size:2.6rem; font-weight:900; line-height:1.15;">${int(round(total_venta)):,}</div>
-                <div style="font-size:0.85rem; font-weight:700; margin-top:4px;">
-                    {resumen_productos_str[:75]}
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        if items_a_cobrar:
-            st.markdown("**Resumen del pedido:**")
-            for it in items_a_cobrar:
-                st.write(f"- **{it['cant']}x** {it['desc']} = **${int(round(it['subtotal'])):,}**")
+                st.info("⏳ Sin verificar aún: se guardará como **APARTADO** hasta confirmar que cayó.")
 
         pago_con = total_venta if (estado_real_guardar == "ACTIVA" and not es_pedido_anticipado) else 0.0
         cambio = 0.0
 
+        # --- ZONA CONTEXTUAL: EFECTIVO ---
         if not es_pedido_anticipado and metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA" and total_venta > 0:
             total_int = int(round(total_venta))
             if st.session_state["pos_pago_con"] < total_int:
@@ -1395,79 +1558,106 @@ with tab_ventas:
                 f"""
                 <div class="qr-cambio-card">
                     <div style="font-size:0.8rem; font-weight:800;">CAMBIO A ENTREGAR</div>
-                    <div style="font-size:1.8rem; font-weight:900; color:#1E7E34;">${int(round(cambio)):,}</div>
+                    <div style="font-size:1.85rem; font-weight:900; color:#1E7E34;">${int(round(cambio)):,}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
 
+        # --- BOTÓN FINAL DE ACCIÓN CON ANTI-DOBLE CLIC Y VALIDACIÓN FRESCA ---
         if es_pedido_anticipado:
-            st.info("📅 Este pedido se enviará a **Cocina / Producción** como solicitud pendiente para que Nelly o Juan Ángel lo acepten y preparen.")
+            st.info("📅 Este pedido se enviará a **Cocina / Producción** como solicitud pendiente para que Nelly o Juan Ángel lo acepten.")
             if st.button("📨 ENVIAR PEDIDO ANTICIPADO A COCINA", type="primary", use_container_width=True):
                 if not items_a_cobrar:
                     st.error("Selecciona al menos 1 producto.")
                 elif not cliente_input.strip():
                     st.error("Escribe el nombre del cliente para identificar el encargo.")
+                elif st.session_state["pos_tx_id"] == st.session_state.get("last_processed_tx_id"):
+                    st.warning("⏳ Este pedido ya fue enviado, limpia campos para registrar otro.")
                 else:
-                    registrar_entrega_custodia(
-                        sheet_entregas,
-                        tipo="PEDIDO_ANTICIPADO",
-                        entrega_de=st.session_state["user_name"],
-                        recibe_a="Nelly Alba (Producción)",
-                        cant_roles=unidades_roles_descontar,
-                        detalle_sabores=resumen_productos_str,
-                        estado="PENDIENTE_COCINA",
-                        monto_efectivo=total_venta,
-                        notas=f"Cliente: {cliente_input.strip()} | Entrega: {fecha_entrega_encargo or 'Por confirmar'}",
-                    )
-                    solicitar_limpieza_pos()
-                    st.cache_data.clear()
-                    st.success("✅ Pedido anticipado enviado a Cocina. Nelly y Juan Ángel ya pueden verlo y aprobarlo.")
-                    st.rerun()
+                    st.session_state["last_processed_tx_id"] = st.session_state["pos_tx_id"]
+                    try:
+                        ejecutar_con_reintento(
+                            registrar_entrega_custodia,
+                            sheet_entregas,
+                            tipo="PEDIDO_ANTICIPADO",
+                            entrega_de=st.session_state["user_name"],
+                            recibe_a="Nelly Alba (Producción)",
+                            cant_roles=unidades_roles_descontar,
+                            detalle_sabores=resumen_productos_str,
+                            estado="PENDIENTE_COCINA",
+                            monto_efectivo=total_venta,
+                            notas=f"Cliente: {cliente_input.strip()} | Entrega: {fecha_entrega_encargo or 'Por confirmar'}",
+                        )
+                        st.toast("📨 Pedido anticipado enviado a Cocina", icon="📅")
+                        solicitar_limpieza_pos()
+                        st.cache_data.clear()
+                        st.rerun()
+                    except Exception as e:
+                        st.session_state["last_processed_tx_id"] = None
+                        st.error(f"❌ Error enviando pedido a Cocina: {e}")
         else:
             if st.button("✅ REGISTRAR VENTA / PEDIDO", type="primary", use_container_width=True):
                 if not items_a_cobrar:
                     st.error("Selecciona al menos 1 producto antes de cobrar.")
+                elif st.session_state["pos_tx_id"] == st.session_state.get("last_processed_tx_id"):
+                    st.warning("⏳ Venta ya procesada (protección anti-doble clic activa).")
                 elif unidades_roles_descontar > mis_roles_en_mano:
                     st.error(
                         f"🚫 No puedes vender {unidades_roles_descontar} rol(es) porque solo tienes **{mis_roles_en_mano} confirmado(s)** en tu custodia. "
-                        f"Si tienes entregas pendientes de aceptar, confírmalas primero en **🤝 ENTREGAS Y CUSTODIA**, o regístralo como **Pedido Anticipado a Cocina**."
+                        f"Confirma entregas pendientes en **🤝 ENTREGAS Y CUSTODIA** o usa **Pedido Anticipado**."
                     )
-                elif unidades_roles_descontar > stock_base_global:
-                    st.error(f"❌ Stock insuficiente en Bodega Central ({stock_base_global} pzas).")
                 else:
+                    st.session_state["last_processed_tx_id"] = st.session_state["pos_tx_id"]
                     ahora = datetime.datetime.now()
                     semana_txt = f"Semana {ahora.isocalendar()[1]}"
                     folio = ahora.strftime("%Y%m%d%H%M%S")
                     fecha_completa = ahora.strftime("%d/%m/%Y %H:%M:%S")
-                    nuevo_stock = stock_base_global - unidades_roles_descontar
                     vendedor_actual = st.session_state["user_name"]
 
                     if sheet_v and sheet_inv:
                         try:
+                            # Validación fresca en tiempo real contra race-conditions
+                            stock_real_actual = stock_base_global
                             if unidades_roles_descontar > 0:
-                                cel_base = sheet_inv.find(PRODUCTO_BASE)
-                                sheet_inv.update_cell(cel_base.row, 2, nuevo_stock)
+                                cel_base = ejecutar_con_reintento(sheet_inv.find, PRODUCTO_BASE)
+                                val_real = ejecutar_con_reintento(sheet_inv.cell, cel_base.row, 2).value
+                                stock_real_actual = int(float(str(val_real).replace(",", "").strip())) if val_real is not None and str(val_real).strip() != "" else 0
+                                if unidades_roles_descontar > stock_real_actual:
+                                    st.session_state["last_processed_tx_id"] = None
+                                    st.error(f"❌ Stock insuficiente en Bodega Central ({stock_real_actual} pzas reales).")
+                                    st.cache_data.clear()
+                                    st.stop()
+                                nuevo_stock = stock_real_actual - unidades_roles_descontar
+                                ejecutar_con_reintento(sheet_inv.update_cell, cel_base.row, 2, nuevo_stock)
+                            else:
+                                nuevo_stock = stock_real_actual
 
-                            sheet_v.append_row([
-                                f"'{folio}",
-                                semana_txt,
-                                fecha_completa,
-                                cliente_input.strip() if cliente_input.strip() else "Mostrador",
-                                unidades_roles_descontar,
-                                total_venta,
-                                round(precio_promedio, 2),
-                                nuevo_stock,
-                                metodo_pago,
-                                pago_con,
-                                estado_real_guardar,
-                                resumen_productos_str,
-                                vendedor_actual,
-                            ])
+                            ejecutar_con_reintento(
+                                sheet_v.append_row,
+                                [
+                                    f"'{folio}",
+                                    semana_txt,
+                                    fecha_completa,
+                                    cliente_input.strip() if cliente_input.strip() else "Mostrador",
+                                    unidades_roles_descontar,
+                                    total_venta,
+                                    round(precio_promedio, 2),
+                                    nuevo_stock,
+                                    metodo_pago,
+                                    pago_con,
+                                    estado_real_guardar,
+                                    resumen_productos_str,
+                                    vendedor_actual,
+                                    ref_transfer_actual,
+                                ],
+                            )
 
                             if sheet_entregas and (unidades_roles_descontar > 0 or (metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA")):
                                 efectivo_cobrado = total_venta if (metodo_pago == "Efectivo" and estado_real_guardar == "ACTIVA") else 0.0
-                                registrar_entrega_custodia(
+                                nota_ent_v = f"Folio #{folio} ({metodo_pago})" + (f" | Ref: {ref_transfer_actual}" if ref_transfer_actual else "")
+                                ejecutar_con_reintento(
+                                    registrar_entrega_custodia,
                                     sheet_entregas,
                                     tipo="VENTA_VENDEDOR",
                                     entrega_de=vendedor_actual,
@@ -1476,29 +1666,34 @@ with tab_ventas:
                                     detalle_sabores=resumen_productos_str,
                                     estado="CONFIRMADA",
                                     monto_efectivo=efectivo_cobrado,
-                                    notas=f"Folio #{folio} ({metodo_pago})",
+                                    notas=nota_ent_v,
                                 )
 
                             pdf_bytes = generar_pdf_ticket(
                                 folio, semana_txt, fecha_completa, cliente_input,
                                 total_articulos, total_venta, precio_promedio,
                                 metodo_pago, pago_con, cambio, estado_real_guardar,
-                                resumen_productos_str, items_lista=items_a_cobrar, atendio=vendedor_actual
+                                resumen_productos_str, items_lista=items_a_cobrar,
+                                atendio=vendedor_actual, ref_transfer=ref_transfer_actual
                             )
                             wa_link = construir_link_whatsapp(
                                 telefono_wa_input, folio, cliente_input,
-                                total_venta, metodo_pago, estado_real_guardar, resumen_productos_str
+                                total_venta, metodo_pago, estado_real_guardar,
+                                resumen_productos_str, ref_transfer=ref_transfer_actual
                             )
+                            ref_msg = f" | Concepto: **{ref_transfer_actual}**" if ref_transfer_actual else ""
                             st.session_state["ultimo_ticket"] = {
                                 "folio": folio,
                                 "pdf": pdf_bytes,
                                 "wa_url": wa_link,
-                                "msg": f"✅ Registro #{folio} por **{vendedor_actual}** guardado como **{estado_real_guardar}**.",
+                                "msg": f"✅ Registro #{folio} por **{vendedor_actual}** guardado como **{estado_real_guardar}**{ref_msg}.",
                             }
+                            st.toast(f"🥐 ¡Venta #{folio} registrada (+${int(round(total_venta)):,})!", icon="✅")
                             solicitar_limpieza_pos()
                             st.cache_data.clear()
                             st.rerun()
                         except Exception as e:
+                            st.session_state["last_processed_tx_id"] = None
                             st.error(f"❌ Error escribiendo en Google Sheets: {e}")
 
         st.button("🧹 LIMPIAR CAMPOS", on_click=solicitar_limpieza_pos, use_container_width=True)
@@ -1583,7 +1778,31 @@ with tab_entregas:
     custodia_map = calcular_custodia_equipo(df_ent)
     usuario_actual = st.session_state["user_name"]
 
-    # --- BANDEJA 1: ACUSE DE RECIBO PARA EL USUARIO ACTUAL ---
+    # --- ALERTA ROJA DE DISCREPANCIAS PARA PRODUCCIÓN Y ADMIN ---
+    if ES_PRODUCCION and not df_ent.empty and "Estado" in df_ent.columns:
+        df_disc = df_ent[df_ent["Estado"].astype(str).str.strip().str.upper() == "DISCREPANCIA"]
+        if not df_disc.empty:
+            st.error("🚨 **ATENCIÓN PRODUCCIÓN / ADMIN: Hay entregas con diferencia reportada por un vendedor**")
+            for idx_d, row_d in df_disc.iterrows():
+                id_d = normalizar_folio(row_d.get("ID", ""))
+                st.warning(
+                    f"⚠️ Entrega #{id_d} de **{row_d.get('Entrega_De')}** → **{row_d.get('Recibe_A')}** "
+                    f"(Anunciados: {row_d.get('Cantidad_Roles')} roles) | Detalle: **{row_d.get('Notas')}**"
+                )
+                c_fix1, c_fix2 = st.columns([1.2, 1.8])
+                nueva_cant_real = c_fix1.number_input("Cantidad real acordada:", min_value=0, step=1, value=int(float(row_d.get("Cantidad_Roles", 0) or 0)), key=f"fix_q_{id_d}_{idx_d}")
+                if c_fix2.button(f"✅ CORREGIR A {nueva_cant_real} Y CONFIRMAR (#{id_d})", key=f"fix_btn_{id_d}_{idx_d}", type="primary"):
+                    valores_ent = ejecutar_con_reintento(sheet_entregas.get_all_values)
+                    for r_idx, fila_e in enumerate(valores_ent[1:], start=2):
+                        if fila_e and normalizar_folio(fila_e[0]) == id_d:
+                            ejecutar_con_reintento(sheet_entregas.update_cell, r_idx, 6, int(nueva_cant_real))
+                            ejecutar_con_reintento(sheet_entregas.update_cell, r_idx, 8, "CONFIRMADA")
+                            ejecutar_con_reintento(sheet_entregas.update_cell, r_idx, 10, f"Corregido por {usuario_actual} a {nueva_cant_real} roles")
+                            st.cache_data.clear()
+                            st.success(f"✅ Discrepancia #{id_d} resuelta y confirmada.")
+                            st.rerun()
+
+    # --- BANDEJA 1: ACUSE DE RECIBO CON OPCIÓN DE REPORTAR DIFERENCIA (POKA-YOKE) ---
     if not df_ent.empty and "Estado" in df_ent.columns and "Recibe_A" in df_ent.columns:
         df_pendientes_mios = df_ent[
             (df_ent["Recibe_A"].astype(str).str.strip() == usuario_actual) &
@@ -1598,14 +1817,30 @@ with tab_entregas:
                 de_p = row_p.get("Entrega_De", "")
                 fecha_p = row_p.get("Fecha", "")
                 st.info(f"📦 **{de_p}** registró que te entregó **{cant_p} rol(es)** ({sab_p}) el {fecha_p}.")
-                if st.button(f"✅ CONFIRMAR QUE RECIBÍ ESTOS {cant_p} ROLES", key=f"ack_{id_p}_{idx_p}", type="primary"):
-                    valores_ent = sheet_entregas.get_all_values()
+                c_ack1, c_ack2 = st.columns(2)
+                if c_ack1.button(f"✅ SÍ, RECIBÍ EXACTAMENTE {cant_p} ROLES", key=f"ack_{id_p}_{idx_p}", type="primary", use_container_width=True):
+                    valores_ent = ejecutar_con_reintento(sheet_entregas.get_all_values)
                     for r_idx, fila_e in enumerate(valores_ent[1:], start=2):
                         if fila_e and normalizar_folio(fila_e[0]) == id_p:
-                            sheet_entregas.update_cell(r_idx, 8, "CONFIRMADA")
+                            ejecutar_con_reintento(sheet_entregas.update_cell, r_idx, 8, "CONFIRMADA")
+                            st.toast(f"✅ {cant_p} roles sumados a tu custodia", icon="🎒")
                             st.cache_data.clear()
-                            st.success("✅ Recepción confirmada y firmada.")
                             st.rerun()
+                with c_ack2.popover("⚠️ NO COINCIDE (Reportar diferencia)", use_container_width=True):
+                    cant_real_rep = st.number_input("¿Cuántos roles recibiste físicamente?", min_value=0, step=1, value=0, key=f"rep_c_{id_p}_{idx_p}")
+                    motivo_rep = st.text_input("Nota breve", placeholder="Ej. Solo venían 18 en la caja", key=f"rep_m_{id_p}_{idx_p}")
+                    if st.button("🚨 ENVIAR ALERTA A PRODUCCIÓN", key=f"rep_b_{id_p}_{idx_p}", type="primary"):
+                        valores_ent = ejecutar_con_reintento(sheet_entregas.get_all_values)
+                        for r_idx, fila_e in enumerate(valores_ent[1:], start=2):
+                            if fila_e and normalizar_folio(fila_e[0]) == id_p:
+                                ejecutar_con_reintento(sheet_entregas.update_cell, r_idx, 8, "DISCREPANCIA")
+                                ejecutar_con_reintento(
+                                    sheet_entregas.update_cell, r_idx, 10,
+                                    f"Vendedor reporta {cant_real_rep} reales: {motivo_rep or 'Sin detalle'}"
+                                )
+                                st.cache_data.clear()
+                                st.warning("⚠️ Diferencia reportada a Producción y Admin.")
+                                st.rerun()
 
     # --- BANDEJA 2: PEDIDOS ANTICIPADOS PARA COCINA (ACEPTAR / RECHAZAR) ---
     if not df_ent.empty and "Tipo" in df_ent.columns and "Estado" in df_ent.columns:
@@ -1666,6 +1901,17 @@ with tab_entregas:
 
     if filas_tablero:
         st.dataframe(pd.DataFrame(filas_tablero), use_container_width=True)
+        # --- PODIO AMISTOSO (GAMIFICACIÓN POSITIVA) ---
+        top_vendedores = sorted(
+            [(u, d["vendidos"]) for u, d in custodia_map.items() if d["vendidos"] > 0],
+            key=lambda x: x[1],
+            reverse=True,
+        )[:3]
+        if top_vendedores:
+            medallas = ["🥇", "🥈", "🥉"]
+            cols_podio = st.columns(len(top_vendedores))
+            for idx_top, (nom_top, v_top) in enumerate(top_vendedores):
+                cols_podio[idx_top].metric(f"{medallas[idx_top]} Top Ventas Registradas", f"{v_top} roles", delta=nom_top.split(" (")[0])
     else:
         st.info("Aún no hay entregas de roles asignadas a vendedores. Usa el formulario de abajo cuando Producción entregue roles.")
 
