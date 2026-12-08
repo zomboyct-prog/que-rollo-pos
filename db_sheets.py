@@ -1,0 +1,433 @@
+import os
+import json
+import time
+import random
+import datetime
+import unicodedata
+import urllib.parse
+import gspread
+import pandas as pd
+import streamlit as st
+from oauth2client.service_account import ServiceAccountCredentials
+
+from config import (
+    NOMBRE_SHEET,
+    PRODUCTO_BASE,
+    DATOS_TRANSFERENCIA,
+    EQUIPO_QUERROLLO,
+)
+
+
+# ==========================================
+#   CONEXIÓN A GOOGLE SHEETS + CACHÉ
+# ==========================================
+@st.cache_resource(ttl=600)
+def obtener_recursos():
+    try:
+        scope = [
+            "https://spreadsheets.google.com/feeds",
+            "https://www.googleapis.com/auth/drive",
+        ]
+        if os.path.exists("creds.json"):
+            creds = ServiceAccountCredentials.from_json_keyfile_name("creds.json", scope)
+        else:
+            creds_dict = json.loads(st.secrets["google_creds"], strict=False)
+            creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
+
+        client = gspread.authorize(creds)
+        doc = client.open(NOMBRE_SHEET)
+
+        sheet_inv = doc.worksheet("Inventario")
+        sheet_v = doc.worksheet("Ventas")
+        sheet_gas = doc.worksheet("Gastos")
+        try:
+            sheet_deudas = doc.worksheet("Deudas")
+        except Exception:
+            sheet_deudas = None
+
+        try:
+            sheet_entregas = doc.worksheet("Entregas")
+        except Exception:
+            sheet_entregas = doc.add_worksheet(title="Entregas", rows=500, cols=10)
+            sheet_entregas.append_row([
+                "ID", "Fecha", "Tipo", "Entrega_De", "Recibe_A",
+                "Cantidad_Roles", "Detalle_Sabores", "Estado", "Monto_Efectivo", "Notas"
+            ])
+
+        try:
+            sheet_permisos = doc.worksheet("Permisos")
+        except Exception:
+            sheet_permisos = doc.add_worksheet(title="Permisos", rows=50, cols=3)
+            sheet_permisos.append_row(["Usuario", "Acceso_Cocina", "Actualizado_Por"])
+            for u_nom in EQUIPO_QUERROLLO.keys():
+                default_acc = "SI" if EQUIPO_QUERROLLO[u_nom]["rol"] in ["admin", "produccion"] else "NO"
+                sheet_permisos.append_row([u_nom, default_acc, "Sistema"])
+
+        return doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas, sheet_permisos
+    except Exception as e:
+        st.error(f"❌ Error de conexión a Google Sheets ({NOMBRE_SHEET}): {e}")
+        return None, None, None, None, None, None, None
+
+
+@st.cache_data(ttl=60)
+def obtener_stock_base():
+    """Stock físico actual en Bodega Central (roles horneados sin asignar a ningún vendedor)."""
+    _, sheet_inv, _, _, _, _, _ = obtener_recursos()
+    if sheet_inv:
+        try:
+            celda = sheet_inv.find(PRODUCTO_BASE)
+            val = sheet_inv.cell(celda.row, 2).value
+            return int(float(str(val).replace(",", "").strip())) if val is not None and str(val).strip() != "" else 0
+        except Exception:
+            return 0
+    return 0
+
+
+@st.cache_data(ttl=60)
+def obtener_ventas_historial():
+    _, _, sheet_v, _, _, _, _ = obtener_recursos()
+    if sheet_v:
+        try:
+            return sheet_v.get_all_values()
+        except Exception:
+            return []
+    return []
+
+
+@st.cache_data(ttl=60)
+def obtener_df(hoja):
+    _, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas, sheet_permisos = obtener_recursos()
+    hojas_dict = {
+        "Inventario": sheet_inv,
+        "Ventas": sheet_v,
+        "Gastos": sheet_gas,
+        "Deudas": sheet_deudas,
+        "Entregas": sheet_entregas,
+        "Permisos": sheet_permisos,
+    }
+    sheet = hojas_dict.get(hoja)
+    if sheet:
+        try:
+            valores = sheet.get_all_values()
+            if not valores or len(valores) < 2:
+                return pd.DataFrame()
+            headers = [str(h).strip() for h in valores[0]]
+            filas = [f[:len(headers)] + [""] * max(0, len(headers) - len(f)) for f in valores[1:]]
+            df = pd.DataFrame(filas, columns=headers)
+            df = df.loc[:, [c != "" for c in df.columns]]
+            return df
+        except Exception:
+            return pd.DataFrame()
+    return pd.DataFrame()
+
+
+def tiene_acceso_cocina(usuario):
+    if usuario in ["Juan Ángel (Admin)", "Nelly Alba (Producción)"]:
+        return True
+    df_perm = obtener_df("Permisos")
+    if not df_perm.empty and "Usuario" in df_perm.columns and "Acceso_Cocina" in df_perm.columns:
+        fila = df_perm[df_perm["Usuario"].astype(str).str.strip() == usuario]
+        if not fila.empty:
+            return str(fila["Acceso_Cocina"].iloc[0]).strip().upper() == "SI"
+    return False
+
+
+# ==========================================
+#   HELPERS DE TEXTO, FECHAS Y REINTENTOS
+# ==========================================
+def normalizar_texto(texto):
+    s = str(texto).strip().lower()
+    s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+    return s
+
+
+def normalizar_folio(valor):
+    s = str(valor).strip().lstrip("'").lstrip("#").strip()
+    if "e+" in s.lower() or "e-" in s.lower():
+        try:
+            s = str(int(float(s)))
+        except Exception:
+            pass
+    elif s.endswith(".0"):
+        s = s[:-2]
+    return s
+
+
+def parsear_fecha_segura(texto_fecha):
+    if not texto_fecha:
+        return None
+    parte = str(texto_fecha).strip().split(" ")[0]
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%Y/%m/%d", "%m/%d/%Y"):
+        try:
+            return datetime.datetime.strptime(parte, fmt).date()
+        except Exception:
+            pass
+    return None
+
+
+def buscar_columna(df, candidatos):
+    if df.empty:
+        return None
+    mapa = {normalizar_texto(col): col for col in df.columns}
+    for cand in candidatos:
+        nc = normalizar_texto(cand)
+        if nc in mapa:
+            return mapa[nc]
+    for cand in candidatos:
+        nc = normalizar_texto(cand)
+        for k, original in mapa.items():
+            if nc in k:
+                return original
+    return None
+
+
+def limpiar_numero_serie(serie):
+    limpia = (
+        serie.astype(str)
+        .str.replace("$", "", regex=False)
+        .str.replace(",", "", regex=False)
+        .str.strip()
+    )
+    return pd.to_numeric(limpia, errors="coerce").fillna(0.0)
+
+
+def generar_codigo_transferencia():
+    """Genera un concepto corto y compatible con todos los bancos en México (ej. 'roles 482')."""
+    return f"roles {random.randint(100, 999)}"
+
+
+def ejecutar_con_reintento(func, *args, max_intentos=3, **kwargs):
+    """Protege llamadas a Google Sheets contra errores temporales o límites de cuota (429)."""
+    ultimo_error = None
+    for intento in range(max_intentos):
+        try:
+            return func(*args, **kwargs)
+        except Exception as e:
+            ultimo_error = e
+            if intento < max_intentos - 1:
+                time.sleep(0.8 * (intento + 1))
+    raise ultimo_error
+
+
+# ==========================================
+#   ESCRITURA EN SHEETS Y CUSTODIA DE EQUIPO
+# ==========================================
+def ajustar_stock_hoja(sheet_inv, producto, delta, unidad="g", categoria="Insumos", permitir_negativo=False):
+    if not sheet_inv:
+        return 0.0
+    try:
+        celda = ejecutar_con_reintento(sheet_inv.find, producto)
+        actual_raw = ejecutar_con_reintento(sheet_inv.cell, celda.row, 2).value
+        actual = float(str(actual_raw).replace(",", "").strip()) if actual_raw is not None and str(actual_raw).strip() != "" else 0.0
+        nuevo = actual + float(delta)
+        if not permitir_negativo and nuevo < 0:
+            nuevo = 0.0
+        ejecutar_con_reintento(sheet_inv.update_cell, celda.row, 2, round(nuevo, 2))
+        return round(nuevo, 2)
+    except Exception:
+        inicial = float(delta) if permitir_negativo else max(0.0, float(delta))
+        ejecutar_con_reintento(sheet_inv.append_row, [producto, round(inicial, 2), unidad, categoria])
+        return round(inicial, 2)
+
+
+def registrar_ledger(sheet_gas, producto, costo_total, cantidad, categoria):
+    if not sheet_gas:
+        return
+    fecha_hora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ejecutar_con_reintento(
+        sheet_gas.append_row,
+        [fecha_hora, producto, float(costo_total), float(cantidad), categoria],
+    )
+
+
+def registrar_entrega_custodia(
+    sheet_entregas, tipo, entrega_de, recibe_a, cant_roles,
+    detalle_sabores, estado="PENDIENTE", monto_efectivo=0.0, notas=""
+):
+    if not sheet_entregas:
+        return
+    ahora = datetime.datetime.now()
+    id_mov = ahora.strftime("%Y%m%d%H%M%S")
+    fecha_txt = ahora.strftime("%d/%m/%Y %H:%M:%S")
+    ejecutar_con_reintento(
+        sheet_entregas.append_row,
+        [
+            f"'{id_mov}",
+            fecha_txt,
+            tipo,
+            entrega_de,
+            recibe_a,
+            int(cant_roles),
+            detalle_sabores,
+            estado,
+            round(float(monto_efectivo), 2),
+            notas,
+        ],
+    )
+
+
+def calcular_custodia_equipo(df_entregas):
+    resumen = {
+        u: {
+            "recibidos": 0,
+            "pendientes_aceptar": 0,
+            "vendidos": 0,
+            "devueltos": 0,
+            "merma_ruta": 0,
+            "cortesias": 0,
+            "en_mano": 0,
+            "efectivo_ventas": 0.0,
+            "efectivo_entregado": 0.0,
+            "efectivo_pendiente": 0.0,
+        }
+        for u in EQUIPO_QUERROLLO.keys()
+    }
+    if df_entregas.empty:
+        return resumen
+
+    for _, r in df_entregas.iterrows():
+        tipo = str(r.get("Tipo", "")).strip().upper()
+        de_u = str(r.get("Entrega_De", "")).strip()
+        a_u = str(r.get("Recibe_A", "")).strip()
+        est = str(r.get("Estado", "")).strip().upper()
+        try:
+            cant = int(float(str(r.get("Cantidad_Roles", 0)).replace(",", "") or 0))
+        except Exception:
+            cant = 0
+        try:
+            monto = float(str(r.get("Monto_Efectivo", 0)).replace("$", "").replace(",", "") or 0)
+        except Exception:
+            monto = 0.0
+
+        if tipo == "SALIDA_COCINA" and a_u in resumen:
+            if est in ["PENDIENTE", "DISCREPANCIA"]:
+                resumen[a_u]["pendientes_aceptar"] += cant
+            elif est == "CONFIRMADA":
+                resumen[a_u]["recibidos"] += cant
+        elif tipo == "VENTA_VENDEDOR" and de_u in resumen and est != "CANCELADA":
+            resumen[de_u]["vendidos"] += cant
+            resumen[de_u]["efectivo_ventas"] += monto
+        elif tipo == "DEVOLUCION_COCINA" and de_u in resumen:
+            resumen[de_u]["devueltos"] += cant
+        elif tipo == "MERMA_VENDEDOR" and de_u in resumen:
+            resumen[de_u]["merma_ruta"] += cant
+        elif tipo == "CORTESIA_VENDEDOR" and de_u in resumen:
+            resumen[de_u]["cortesias"] += cant
+        elif tipo == "ENTREGA_EFECTIVO" and de_u in resumen:
+            resumen[de_u]["efectivo_entregado"] += monto
+
+    for _, d in resumen.items():
+        d["en_mano"] = max(0, d["recibidos"] - d["vendidos"] - d["devueltos"] - d["merma_ruta"] - d["cortesias"])
+        d["efectivo_pendiente"] = max(0.0, d["efectivo_ventas"] - d["efectivo_entregado"])
+
+    return resumen
+
+
+def calcular_resumen_stock_global(stock_bodega, custodia_map):
+    """
+    Calcula la foto completa del inventario:
+    - bodega: Roles físicamente en Cocina sin asignar.
+    - en_manos: Roles confirmados en poder de los vendedores.
+    - en_transito: Roles enviados por Cocina pendientes de aceptar por el vendedor.
+    - total: Suma de todos los roles disponibles en la operación.
+    """
+    en_manos = sum(max(0, d["en_mano"]) for d in custodia_map.values())
+    en_transito = sum(max(0, d["pendientes_aceptar"]) for d in custodia_map.values())
+    bodega_limpio = max(0, int(stock_bodega))
+    return {
+        "bodega": bodega_limpio,
+        "en_manos": en_manos,
+        "en_transito": en_transito,
+        "total": bodega_limpio + en_manos + en_transito,
+    }
+
+
+def obtener_ultimo_desglose_vendedor(df_entregas, usuario):
+    """Obtiene el último detalle de sabores entregado y confirmado al vendedor."""
+    if df_entregas.empty or "Tipo" not in df_entregas.columns:
+        return ""
+    filtro = df_entregas[
+        (df_entregas["Tipo"].astype(str).str.strip().str.upper() == "SALIDA_COCINA") &
+        (df_entregas["Recibe_A"].astype(str).str.strip() == usuario) &
+        (df_entregas["Estado"].astype(str).str.strip().str.upper() == "CONFIRMADA")
+    ]
+    if filtro.empty:
+        return ""
+    return str(filtro.iloc[-1].get("Detalle_Sabores", "")).strip()
+
+
+def construir_link_whatsapp(
+    telefono_raw, folio, cliente, total, metodo_pago, estado, producto,
+    ref_transfer="", lugar_entrega=""
+):
+    digitos = "".join(ch for ch in str(telefono_raw or "") if ch.isdigit())
+    if len(digitos) == 10:
+        digitos = "52" + digitos
+
+    cli_txt = cliente.strip() if cliente and cliente.strip() else "cliente"
+    linea_entrega = f"📍 Entrega: {lugar_entrega}\n" if lugar_entrega and lugar_entrega.strip() else ""
+
+    if estado == "APARTADO":
+        if metodo_pago == "Transferencia":
+            linea_ref = f"- Concepto (importante): {ref_transfer}\n" if ref_transfer else ""
+            mensaje = (
+                f"Hola {cli_txt}! Te saludamos de *Que Rollo*.\n"
+                f"Aqui te enviamos tu comprobante en PDF del pedido *#{folio}* (apartado pendiente de transferencia).\n"
+                f"{linea_entrega}\n"
+                f"*Datos para transferir (${int(round(total)):,}):*\n"
+                f"- CLABE: {DATOS_TRANSFERENCIA['clabe']}\n"
+                f"- Beneficiario: {DATOS_TRANSFERENCIA['beneficiario']}\n"
+                f"- Institucion: {DATOS_TRANSFERENCIA['institucion']}\n"
+                f"{linea_ref}\n"
+                f"En cuanto nos compartas tu comprobante lo confirmamos. Gracias por tu compra! @querollovhsa"
+            )
+        else:
+            mensaje = (
+                f"Hola {cli_txt}! Te saludamos de *Que Rollo*.\n"
+                f"Confirmamos tu pedido apartado *#{folio}* por *${int(round(total)):,}* (Pago Pendiente al entregar).\n"
+                f"Pedido: {producto}\n"
+                f"{linea_entrega}"
+                f"Enseguida te adjuntamos tu comprobante en PDF. Nos vemos pronto! @querollovhsa"
+            )
+    else:
+        mensaje = (
+            f"Hola {cli_txt}! Te saludamos de *Que Rollo*.\n"
+            f"Muchas gracias por tu compra! Enseguida te adjuntamos tu comprobante en PDF del folio *#{folio}*.\n"
+            f"Esperamos que lo disfrutes mucho! @querollovhsa"
+        )
+
+    texto_codificado = urllib.parse.quote(mensaje)
+    if digitos:
+        return f"https://api.whatsapp.com/send?phone={digitos}&text={texto_codificado}"
+    return f"https://api.whatsapp.com/send?text={texto_codificado}"
+
+
+def construir_link_whatsapp_datos_transferencia(
+    telefono_raw, cliente, total, ref_transfer="", producto=""
+):
+    """Genera un link de WhatsApp listo para enviar la CLABE, monto exacto y concepto al cliente."""
+    digitos = "".join(ch for ch in str(telefono_raw or "") if ch.isdigit())
+    if len(digitos) == 10:
+        digitos = "52" + digitos
+
+    cli_txt = cliente.strip() if cliente and cliente.strip() else "hola"
+    saludo = f"Hola {cli_txt}!" if cliente and cliente.strip() else "Hola!"
+    linea_prod = f"Pedido: {producto}\n" if producto and producto.strip() else ""
+    linea_monto = f"Monto a transferir: *${int(round(total)):,}*\n" if total and total > 0 else ""
+    linea_ref = f"- Concepto (importante): *{ref_transfer}*\n" if ref_transfer else ""
+
+    mensaje = (
+        f"{saludo} Te comparto los datos para tu transferencia de *Que Rollo*:\n"
+        f"{linea_prod}"
+        f"{linea_monto}\n"
+        f"- CLABE: {DATOS_TRANSFERENCIA['clabe']}\n"
+        f"- Beneficiario: {DATOS_TRANSFERENCIA['beneficiario']}\n"
+        f"- Banco / Institucion: {DATOS_TRANSFERENCIA['institucion']}\n"
+        f"{linea_ref}\n"
+        f"En cuanto hagas la transferencia nos avisas por aqui. Gracias! @querollovhsa"
+    )
+
+    texto_codificado = urllib.parse.quote(mensaje)
+    if digitos:
+        return f"https://api.whatsapp.com/send?phone={digitos}&text={texto_codificado}"
+    return f"https://api.whatsapp.com/send?text={texto_codificado}"
