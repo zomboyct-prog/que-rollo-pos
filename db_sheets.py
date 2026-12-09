@@ -16,6 +16,7 @@ from config import (
     DATOS_TRANSFERENCIA,
     EQUIPO_QUERROLLO,
     SABORES_MENU,
+    EMPAQUE_POR_ROL,
 )
 
 
@@ -116,10 +117,99 @@ def ajustar_stock_sabores_lote(sheet_inv, deltas_por_sabor):
             )
 
 
+def _buscar_fila_empaque(df_inv, col_prod, item_cfg):
+    """Busca un desechable/etiqueta por nombre exacto o palabra clave (ej. 'domo', 'etiqueta')."""
+    if df_inv.empty or not col_prod:
+        return None
+    objetivo_norm = normalizar_texto(item_cfg["nombre"])
+    keywords = [normalizar_texto(k) for k in item_cfg.get("keywords", [])]
+
+    # 1. Coincidencia exacta primero
+    for _, fila in df_inv.iterrows():
+        if normalizar_texto(fila[col_prod]) == objetivo_norm:
+            return str(fila[col_prod]).strip()
+    # 2. Coincidencia por palabra clave (por si en el Sheet se llama 'Domos' o 'Etiquetas')
+    for _, fila in df_inv.iterrows():
+        p_norm = normalizar_texto(fila[col_prod])
+        if any(k in p_norm for k in keywords):
+            return str(fila[col_prod]).strip()
+    return None
+
+
+@st.cache_data(ttl=60)
+def obtener_stock_desechables_empaque():
+    """Devuelve lista con el stock actual en almacén de domos y etiquetas."""
+    df_inv = obtener_df("Inventario")
+    col_prod = buscar_columna(df_inv, ["Producto"])
+    col_cant = buscar_columna(df_inv, ["Cantidad Actual", "Cantidad"])
+    resultados = []
+
+    for item in EMPAQUE_POR_ROL:
+        nombre_en_hoja = _buscar_fila_empaque(df_inv, col_prod, item)
+        cant_actual = 0
+        if nombre_en_hoja and col_cant:
+            fila_m = df_inv[df_inv[col_prod].astype(str).str.strip() == nombre_en_hoja]
+            if not fila_m.empty:
+                try:
+                    cant_actual = max(0, int(float(str(fila_m[col_cant].iloc[0]).replace(",", "").strip() or 0)))
+                except Exception:
+                    cant_actual = 0
+        resultados.append({
+            "nombre_default": item["nombre"],
+            "nombre_hoja": nombre_en_hoja or item["nombre"],
+            "existe": nombre_en_hoja is not None,
+            "stock": cant_actual,
+            "por_rol": item.get("por_rol", 1),
+        })
+    return resultados
+
+
+def descontar_empaque_por_roles(sheet_inv, cantidad_roles):
+    """
+    Descuenta domos y etiquetas por cada rol producido de forma NO estricta:
+    - Si no existe en almacén o está en 0, NO bloquea ni marca error.
+    - Si hay stock, descuenta hasta donde alcance (sin quedar en negativo).
+    """
+    if not sheet_inv or cantidad_roles <= 0:
+        return []
+
+    df_inv = obtener_df("Inventario")
+    col_prod = buscar_columna(df_inv, ["Producto"])
+    col_cant = buscar_columna(df_inv, ["Cantidad Actual", "Cantidad"])
+    if df_inv.empty or not col_prod or not col_cant:
+        return []
+
+    resumen_desc = []
+    for item in EMPAQUE_POR_ROL:
+        nombre_en_hoja = _buscar_fila_empaque(df_inv, col_prod, item)
+        if not nombre_en_hoja:
+            continue
+        fila_m = df_inv[df_inv[col_prod].astype(str).str.strip() == nombre_en_hoja]
+        if fila_m.empty:
+            continue
+        try:
+            stock_actual = int(float(str(fila_m[col_cant].iloc[0]).replace(",", "").strip() or 0))
+        except Exception:
+            stock_actual = 0
+
+        if stock_actual > 0:
+            a_descontar = min(stock_actual, int(cantidad_roles) * int(item.get("por_rol", 1)))
+            if a_descontar > 0:
+                ajustar_stock_hoja(
+                    sheet_inv,
+                    nombre_en_hoja,
+                    -a_descontar,
+                    unidad="pza",
+                    categoria="Desechables",
+                )
+                resumen_desc.append(f"{nombre_en_hoja}: -{a_descontar}")
+    return resumen_desc
+
+
 def parsear_sabores_texto(texto):
     """
     Extrae {sabor: cantidad} desde textos de movimientos como:
-    - '2 Clásico, 3 Nutella' (Salidas / Devoluciones)
+    - '2 Clásico, 3 Nutella Queso de Bola' (Salidas / Devoluciones)
     - '2x Rol Clásico + 1x Promo (Rol Nutella + Café Caramelo)' (Ventas)
     """
     import re
@@ -129,11 +219,15 @@ def parsear_sabores_texto(texto):
         return conteo
 
     txt = str(texto)
-    # Normalizamos nombres cortos de sabores para hacer match confiable
-    pares_sabor = [
-        (s, normalizar_texto(s), normalizar_texto(s.replace("Rol ", "")))
-        for s in SABORES_MENU
-    ]
+    # Ordenamos de mayor a menor longitud para que 'Nutella Queso de Bola' coincida antes que 'Nutella'
+    pares_sabor = sorted(
+        [
+            (s, normalizar_texto(s), normalizar_texto(s.replace("Rol ", "")))
+            for s in SABORES_MENU
+        ],
+        key=lambda x: len(x[2]),
+        reverse=True,
+    )
 
     # Separamos por '+' o ',' para analizar cada ítem
     partes = re.split(r"[+,]", txt)
