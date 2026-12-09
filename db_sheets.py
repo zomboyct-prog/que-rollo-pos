@@ -15,6 +15,7 @@ from config import (
     PRODUCTO_BASE,
     DATOS_TRANSFERENCIA,
     EQUIPO_QUERROLLO,
+    SABORES_MENU,
 )
 
 
@@ -71,16 +72,82 @@ def obtener_recursos():
 
 @st.cache_data(ttl=60)
 def obtener_stock_base():
-    """Stock físico actual en Bodega Central (roles horneados sin asignar a ningún vendedor)."""
-    _, sheet_inv, _, _, _, _, _ = obtener_recursos()
-    if sheet_inv:
-        try:
-            celda = sheet_inv.find(PRODUCTO_BASE)
-            val = sheet_inv.cell(celda.row, 2).value
-            return int(float(str(val).replace(",", "").strip())) if val is not None and str(val).strip() != "" else 0
-        except Exception:
-            return 0
-    return 0
+    """Stock físico total actual en Bodega Central (suma de todos los sabores sin asignar)."""
+    sabores_map = obtener_stock_bodega_sabores()
+    return sum(sabores_map.values())
+
+
+@st.cache_data(ttl=60)
+def obtener_stock_bodega_sabores():
+    """Devuelve {sabor: cantidad} en Bodega Central leyendo una sola vez la hoja Inventario."""
+    df_inv = obtener_df("Inventario")
+    resultado = {s: 0 for s in SABORES_MENU}
+    if df_inv.empty:
+        return resultado
+    col_prod = buscar_columna(df_inv, ["Producto"])
+    col_cant = buscar_columna(df_inv, ["Cantidad Actual", "Cantidad"])
+    if not col_prod or not col_cant:
+        return resultado
+
+    mapa_norm = {normalizar_texto(s): s for s in SABORES_MENU}
+    for _, fila in df_inv.iterrows():
+        prod_norm = normalizar_texto(fila[col_prod])
+        if prod_norm in mapa_norm:
+            try:
+                val = int(float(str(fila[col_cant]).replace(",", "").strip() or 0))
+            except Exception:
+                val = 0
+            resultado[mapa_norm[prod_norm]] = max(0, val)
+    return resultado
+
+
+def ajustar_stock_sabores_lote(sheet_inv, deltas_por_sabor):
+    """Ajusta en Google Sheets solo los sabores cuyo delta sea distinto de 0."""
+    if not sheet_inv or not deltas_por_sabor:
+        return
+    for sabor, delta in deltas_por_sabor.items():
+        if delta and int(delta) != 0:
+            ajustar_stock_hoja(
+                sheet_inv,
+                sabor,
+                int(delta),
+                unidad="pza",
+                categoria="Producto Terminado",
+            )
+
+
+def parsear_sabores_texto(texto):
+    """
+    Extrae {sabor: cantidad} desde textos de movimientos como:
+    - '2 Clásico, 3 Nutella' (Salidas / Devoluciones)
+    - '2x Rol Clásico + 1x Promo (Rol Nutella + Café Caramelo)' (Ventas)
+    """
+    import re
+
+    conteo = {s: 0 for s in SABORES_MENU}
+    if not texto:
+        return conteo
+
+    txt = str(texto)
+    # Normalizamos nombres cortos de sabores para hacer match confiable
+    pares_sabor = [
+        (s, normalizar_texto(s), normalizar_texto(s.replace("Rol ", "")))
+        for s in SABORES_MENU
+    ]
+
+    # Separamos por '+' o ',' para analizar cada ítem
+    partes = re.split(r"[+,]", txt)
+    for parte in partes:
+        p_norm = normalizar_texto(parte)
+        if not p_norm:
+            continue
+        m_cant = re.search(r"(\d+)\s*x?\b", p_norm)
+        cant = int(m_cant.group(1)) if m_cant else 1
+        for sabor_orig, s_full, s_corto in pares_sabor:
+            if s_full in p_norm or s_corto in p_norm:
+                conteo[sabor_orig] += cant
+                break
+    return conteo
 
 
 @st.cache_data(ttl=60)
@@ -279,6 +346,8 @@ def calcular_custodia_equipo(df_entregas):
             "efectivo_ventas": 0.0,
             "efectivo_entregado": 0.0,
             "efectivo_pendiente": 0.0,
+            "sabores_en_mano": {s: 0 for s in SABORES_MENU},
+            "sabores_pendientes": {s: 0 for s in SABORES_MENU},
         }
         for u in EQUIPO_QUERROLLO.keys()
     }
@@ -290,6 +359,8 @@ def calcular_custodia_equipo(df_entregas):
         de_u = str(r.get("Entrega_De", "")).strip()
         a_u = str(r.get("Recibe_A", "")).strip()
         est = str(r.get("Estado", "")).strip().upper()
+        det_sab = str(r.get("Detalle_Sabores", "")).strip()
+        sab_mov = parsear_sabores_texto(det_sab)
         try:
             cant = int(float(str(r.get("Cantidad_Roles", 0)).replace(",", "") or 0))
         except Exception:
@@ -302,43 +373,76 @@ def calcular_custodia_equipo(df_entregas):
         if tipo == "SALIDA_COCINA" and a_u in resumen:
             if est in ["PENDIENTE", "DISCREPANCIA"]:
                 resumen[a_u]["pendientes_aceptar"] += cant
+                for s, c_s in sab_mov.items():
+                    resumen[a_u]["sabores_pendientes"][s] += c_s
             elif est == "CONFIRMADA":
                 resumen[a_u]["recibidos"] += cant
+                for s, c_s in sab_mov.items():
+                    resumen[a_u]["sabores_en_mano"][s] += c_s
         elif tipo == "VENTA_VENDEDOR" and de_u in resumen and est != "CANCELADA":
             resumen[de_u]["vendidos"] += cant
             resumen[de_u]["efectivo_ventas"] += monto
+            for s, c_s in sab_mov.items():
+                resumen[de_u]["sabores_en_mano"][s] -= c_s
         elif tipo == "DEVOLUCION_COCINA" and de_u in resumen:
             resumen[de_u]["devueltos"] += cant
+            for s, c_s in sab_mov.items():
+                resumen[de_u]["sabores_en_mano"][s] -= c_s
         elif tipo == "MERMA_VENDEDOR" and de_u in resumen:
             resumen[de_u]["merma_ruta"] += cant
+            for s, c_s in sab_mov.items():
+                resumen[de_u]["sabores_en_mano"][s] -= c_s
         elif tipo == "CORTESIA_VENDEDOR" and de_u in resumen:
             resumen[de_u]["cortesias"] += cant
+            for s, c_s in sab_mov.items():
+                resumen[de_u]["sabores_en_mano"][s] -= c_s
         elif tipo == "ENTREGA_EFECTIVO" and de_u in resumen:
             resumen[de_u]["efectivo_entregado"] += monto
 
     for _, d in resumen.items():
         d["en_mano"] = max(0, d["recibidos"] - d["vendidos"] - d["devueltos"] - d["merma_ruta"] - d["cortesias"])
         d["efectivo_pendiente"] = max(0.0, d["efectivo_ventas"] - d["efectivo_entregado"])
+        for s in SABORES_MENU:
+            d["sabores_en_mano"][s] = max(0, d["sabores_en_mano"][s])
 
     return resumen
 
 
 def calcular_resumen_stock_global(stock_bodega, custodia_map):
     """
-    Calcula la foto completa del inventario:
-    - bodega: Roles físicamente en Cocina sin asignar.
-    - en_manos: Roles confirmados en poder de los vendedores.
-    - en_transito: Roles enviados por Cocina pendientes de aceptar por el vendedor.
-    - total: Suma de todos los roles disponibles en la operación.
+    Calcula la foto completa del inventario (global y separado por sabor):
+    - stock_bodega puede ser dict {sabor: cant} o int.
     """
+    if isinstance(stock_bodega, dict):
+        por_sabor_bodega = {s: max(0, int(stock_bodega.get(s, 0))) for s in SABORES_MENU}
+        bodega_limpio = sum(por_sabor_bodega.values())
+    else:
+        por_sabor_bodega = {s: 0 for s in SABORES_MENU}
+        bodega_limpio = max(0, int(stock_bodega))
+
+    por_sabor_equipo = {s: 0 for s in SABORES_MENU}
+    por_sabor_transito = {s: 0 for s in SABORES_MENU}
+    for d in custodia_map.values():
+        for s in SABORES_MENU:
+            por_sabor_equipo[s] += max(0, d.get("sabores_en_mano", {}).get(s, 0))
+            por_sabor_transito[s] += max(0, d.get("sabores_pendientes", {}).get(s, 0))
+
+    por_sabor_total = {
+        s: por_sabor_bodega[s] + por_sabor_equipo[s] + por_sabor_transito[s]
+        for s in SABORES_MENU
+    }
+
     en_manos = sum(max(0, d["en_mano"]) for d in custodia_map.values())
     en_transito = sum(max(0, d["pendientes_aceptar"]) for d in custodia_map.values())
-    bodega_limpio = max(0, int(stock_bodega))
     return {
         "bodega": bodega_limpio,
         "en_manos": en_manos,
         "en_transito": en_transito,
         "total": bodega_limpio + en_manos + en_transito,
+        "por_sabor_bodega": por_sabor_bodega,
+        "por_sabor_equipo": por_sabor_equipo,
+        "por_sabor_transito": por_sabor_transito,
+        "por_sabor_total": por_sabor_total,
     }
 
 
