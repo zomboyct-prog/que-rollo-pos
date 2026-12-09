@@ -36,6 +36,7 @@ from db_sheets import (
     obtener_recursos,
     obtener_stock_base,
     obtener_stock_bodega_sabores,
+    obtener_stock_desechables_empaque,
     obtener_ventas_historial,
     obtener_df,
     tiene_acceso_cocina,
@@ -47,6 +48,7 @@ from db_sheets import (
     ejecutar_con_reintento,
     ajustar_stock_hoja,
     ajustar_stock_sabores_lote,
+    descontar_empaque_por_roles,
     registrar_ledger,
     calcular_custodia_equipo,
     calcular_resumen_stock_global,
@@ -371,6 +373,37 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
             ])
             st.dataframe(df_sab_bodega, use_container_width=True, hide_index=True)
 
+            # --- RESUMEN DE DESECHABLES Y ETIQUETAS EN ALMACÉN ---
+            st.markdown("#### 🏷️ Desechables y Etiquetas en Almacén")
+            empaque_info = obtener_stock_desechables_empaque()
+            cols_emp = st.columns(len(empaque_info))
+            for idx_e, emp in enumerate(empaque_info):
+                etiqueta_emp = f"🏷️ {emp['nombre_hoja']}" if "etiqueta" in emp["nombre_default"].lower() else f"📦 {emp['nombre_hoja']}"
+                delta_txt = "Sin stock (no bloquea)" if emp["stock"] <= 0 else f"Alcanza p/ {emp['stock']} roles"
+                cols_emp[idx_e].metric(etiqueta_emp, f"{emp['stock']} pzas", delta=delta_txt, delta_color="off")
+
+            with st.expander("➕ Sumar Domos o Etiquetas rápido al almacén"):
+                with st.form("form_restock_empaque"):
+                    c_re1, c_re2 = st.columns(2)
+                    item_emp_sel = c_re1.selectbox(
+                        "Artículo de empaque:",
+                        [e["nombre_hoja"] for e in empaque_info],
+                    )
+                    cant_emp_sum = c_re2.number_input("Cantidad a sumar (pzas)", min_value=1, step=10, value=50)
+                    costo_emp_sum = st.number_input("Costo total ($) — pon 0 si solo es conteo inicial", min_value=0.0, step=10.0, value=0.0)
+                    if st.form_submit_button("💾 SUMAR AL ALMACÉN", type="primary", use_container_width=True):
+                        ajustar_stock_hoja(sheet_inv, item_emp_sel, cant_emp_sum, unidad="pza", categoria="Desechables")
+                        registrar_ledger(
+                            sheet_gas,
+                            f"{item_emp_sel} [{st.session_state['user_name']}]",
+                            costo_emp_sum,
+                            cant_emp_sum,
+                            "Desechables" if costo_emp_sum > 0 else "Ajuste Inventario",
+                        )
+                        st.cache_data.clear()
+                        st.success(f"✅ +{cant_emp_sum} pzas de {item_emp_sel} agregadas al almacén.")
+                        st.rerun()
+
             st.markdown("#### 📊 Todos los Insumos y Productos en Bodega")
             st.dataframe(df_inv, use_container_width=True)
 
@@ -477,6 +510,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                             for ing, cant_r in RECETA_ROL.items():
                                 ajustar_stock_hoja(sheet_inv, ing, -cant_r, unidad="g", categoria="Insumos")
                             ajustar_stock_sabores_lote(sheet_inv, sabores_lote_auto)
+                            desc_emp = descontar_empaque_por_roles(sheet_inv, total_auto)
                             det_auto = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_lote_auto.items() if c > 0)
                             registrar_ledger(
                                 sheet_gas,
@@ -486,7 +520,8 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                                 "Producción"
                             )
                         st.cache_data.clear()
-                        st.success(f"✅ +{total_auto} roles añadidos a Bodega Central ({det_auto}).")
+                        extra_emp = f" | Empaque descontado: {', '.join(desc_emp)}" if desc_emp else ""
+                        st.success(f"✅ +{total_auto} roles añadidos a Bodega Central ({det_auto}){extra_emp}.")
                         st.rerun()
 
         elif modo_cocina == "Producir Personalizado":
@@ -520,6 +555,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                                 if cant_usada > 0:
                                     ajustar_stock_hoja(sheet_inv, ing_usado, -cant_usada, unidad="g", categoria="Insumos")
                             ajustar_stock_sabores_lote(sheet_inv, sabores_pers)
+                            desc_emp = descontar_empaque_por_roles(sheet_inv, piezas_obtenidas)
                             det_pers = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_pers.items() if c > 0)
                             registrar_ledger(
                                 sheet_gas,
@@ -529,7 +565,8 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                                 "Producción"
                             )
                         st.cache_data.clear()
-                        st.success(f"✅ Producción registrada (+{piezas_obtenidas} roles: {det_pers}).")
+                        extra_emp = f" | Empaque descontado: {', '.join(desc_emp)}" if desc_emp else ""
+                        st.success(f"✅ Producción registrada (+{piezas_obtenidas} roles: {det_pers}){extra_emp}.")
                         st.rerun()
 
         else:
@@ -583,6 +620,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                 else:
                     opciones_merma = df_inv[col_prod_inv].tolist() if (not df_inv.empty and col_prod_inv) else list(RECETA_ROL.keys())
                     opciones_merma = [x for x in opciones_merma if x != PRODUCTO_BASE and x not in SABORES_MENU]
+                    item_merma = st.selectbox("Insumo con merma:", opciones_merma)
                     cant_merma = st.number_input("Cantidad perdida (g / ml / pza)", min_value=0.1, step=5.0, value=10.0)
                     motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Queso crema caducado")
                     if st.form_submit_button("🗑️ REGISTRAR MERMA DE INSUMO", type="primary"):
