@@ -24,6 +24,7 @@ from config import (
     HEX_CAFE,
     RECETA_MASA,
     RECETA_ROL,
+    SABORES_MENU,
     EQUIPO_QUERROLLO,
     obtener_secreto,
     logo_base64,
@@ -34,6 +35,7 @@ from config import (
 from db_sheets import (
     obtener_recursos,
     obtener_stock_base,
+    obtener_stock_bodega_sabores,
     obtener_ventas_historial,
     obtener_df,
     tiene_acceso_cocina,
@@ -44,6 +46,7 @@ from db_sheets import (
     limpiar_numero_serie,
     ejecutar_con_reintento,
     ajustar_stock_hoja,
+    ajustar_stock_sabores_lote,
     registrar_ledger,
     calcular_custodia_equipo,
     calcular_resumen_stock_global,
@@ -112,10 +115,11 @@ ES_PRODUCCION = st.session_state["role"] in ["admin", "produccion"]
 #   CARGA DE RECURSOS, SIDEBAR Y PESTAÑAS
 # ==========================================
 doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas, sheet_permisos = obtener_recursos()
-stock_bodega_global = obtener_stock_base()
+stock_bodega_sabores = obtener_stock_bodega_sabores()
+stock_bodega_global = sum(stock_bodega_sabores.values())
 df_ent_sb = obtener_df("Entregas")
 custodia_sb = calcular_custodia_equipo(df_ent_sb)
-resumen_stock_sb = calcular_resumen_stock_global(stock_bodega_global, custodia_sb)
+resumen_stock_sb = calcular_resumen_stock_global(stock_bodega_sabores, custodia_sb)
 PUEDE_VER_COCINA = tiene_acceso_cocina(st.session_state["user_name"])
 
 with st.sidebar:
@@ -175,6 +179,7 @@ ctx = {
     "sheet_gas": sheet_gas,
     "sheet_entregas": sheet_entregas,
     "stock_bodega": stock_bodega_global,
+    "stock_bodega_sabores": stock_bodega_sabores,
     "es_admin": ES_ADMIN,
     "es_produccion": ES_PRODUCCION,
     "user_name": st.session_state["user_name"],
@@ -316,27 +321,39 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                             st.warning("No se encontraron ventas dentro de ese rango de fechas.")
 
                 st.divider()
-                st.write("**3. ⚙️ Ajuste Manual de Bodega Central (Deja registro en Ledger con costo $0):**")
+                st.write("**3. ⚙️ Ajuste Manual de Bodega Central por Sabor (Deja registro en Ledger con costo $0):**")
                 with st.form("ajuste_manual_base"):
-                    nuevo_stock_manual = st.number_input(
-                        f"Stock físico real en Bodega Central ({PRODUCTO_BASE})",
-                        min_value=0,
-                        step=1,
-                        value=int(stock_bodega_global)
-                    )
-                    motivo_ajuste = st.text_input("Motivo del ajuste", value="Conteo físico en bodega")
-                    if st.form_submit_button("GUARDAR AJUSTE MANUAL", type="primary"):
-                        diferencia = int(nuevo_stock_manual) - int(stock_bodega_global)
-                        ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, diferencia, unidad="pza", categoria="Producto Terminado")
+                    st.caption("Ajusta el conteo físico real de cada sabor que tienes en Bodega Central (sin asignar):")
+                    nuevos_sabores_manual = {}
+                    c_am1, c_am2 = st.columns(2)
+                    for i_am, sab in enumerate(SABORES_MENU):
+                        with (c_am1 if i_am % 2 == 0 else c_am2):
+                            nuevos_sabores_manual[sab] = st.number_input(
+                                f"{sab} (actual: {stock_bodega_sabores.get(sab, 0)})",
+                                min_value=0,
+                                step=1,
+                                value=int(stock_bodega_sabores.get(sab, 0)),
+                                key=f"aj_man_{sab}",
+                            )
+                    motivo_ajuste = st.text_input("Motivo del ajuste", value="Conteo físico por sabor en bodega")
+                    if st.form_submit_button("GUARDAR AJUSTE MANUAL POR SABOR", type="primary"):
+                        deltas_aj = {
+                            s: int(nuevos_sabores_manual[s]) - int(stock_bodega_sabores.get(s, 0))
+                            for s in SABORES_MENU
+                        }
+                        ajustar_stock_sabores_lote(sheet_inv, deltas_aj)
+                        cambios_txt = ", ".join(
+                            f"{s.replace('Rol ', '')}: {d:+d}" for s, d in deltas_aj.items() if d != 0
+                        ) or "Sin cambios"
                         registrar_ledger(
                             sheet_gas,
-                            f"{PRODUCTO_BASE} ({motivo_ajuste}) [{st.session_state['user_name']}]",
+                            f"Ajuste Sabores ({cambios_txt} | {motivo_ajuste}) [{st.session_state['user_name']}]",
                             0.0,
-                            diferencia,
+                            sum(deltas_aj.values()),
                             "Ajuste Inventario"
                         )
                         st.cache_data.clear()
-                        st.success(f"✅ Bodega Central actualizada a {nuevo_stock_manual} pzas.")
+                        st.success(f"✅ Bodega Central actualizada ({cambios_txt}).")
                         st.rerun()
 
             st.divider()
@@ -347,7 +364,14 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
         col_cant_inv = buscar_columna(df_inv, ["Cantidad Actual", "Cantidad"])
 
         with c_disp:
-            st.markdown("#### 📊 Stock Actual en Bodega Central")
+            st.markdown("#### 🥐 Stock en Bodega Central (Separado por Sabor)")
+            df_sab_bodega = pd.DataFrame([
+                {"Sabor": s, "En Bodega Central": stock_bodega_sabores.get(s, 0)}
+                for s in SABORES_MENU
+            ])
+            st.dataframe(df_sab_bodega, use_container_width=True, hide_index=True)
+
+            st.markdown("#### 📊 Todos los Insumos y Productos en Bodega")
             st.dataframe(df_inv, use_container_width=True)
 
             if not df_inv.empty and col_prod_inv and col_cant_inv:
@@ -426,25 +450,44 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
         )
 
         if modo_cocina == "Producir Automático":
-            st.write(f"Descuenta la receta base y suma **+{RENDIMIENTO_LOTE} {PRODUCTO_BASE}** a Bodega Central.")
+            st.write(f"Descuenta la receta base y suma los roles producidos a cada sabor en Bodega Central (lote estándar: **{RENDIMIENTO_LOTE} roles**).")
             with st.expander("Ver receta base oficial por lote de 12 roles"):
                 st.json(RECETA_ROL)
 
-            if st.button(f"🔥 PRODUCIR 1 LOTE (+{RENDIMIENTO_LOTE} ROLES)", type="primary"):
-                with st.spinner("Actualizando bodega..."):
-                    for ing, cant_r in RECETA_ROL.items():
-                        ajustar_stock_hoja(sheet_inv, ing, -cant_r, unidad="g", categoria="Insumos")
-                    ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, RENDIMIENTO_LOTE, unidad="pza", categoria="Producto Terminado")
-                    registrar_ledger(
-                        sheet_gas,
-                        f"Lote {PRODUCTO_BASE} (+{RENDIMIENTO_LOTE} pzas) - {st.session_state['user_name']}",
-                        0.0,
-                        RENDIMIENTO_LOTE,
-                        "Producción"
-                    )
-                st.cache_data.clear()
-                st.success(f"✅ +{RENDIMIENTO_LOTE} roles añadidos a Bodega Central.")
-                st.rerun()
+            with st.form("form_prod_auto_sabores"):
+                st.caption("¿De qué sabores salieron los roles de este lote?")
+                sabores_lote_auto = {}
+                c_pa1, c_pa2 = st.columns(2)
+                for i_pa, sab in enumerate(SABORES_MENU):
+                    val_def = RENDIMIENTO_LOTE if i_pa == 0 else 0
+                    with (c_pa1 if i_pa % 2 == 0 else c_pa2):
+                        sabores_lote_auto[sab] = st.number_input(
+                            sab,
+                            min_value=0,
+                            step=1,
+                            value=val_def,
+                            key=f"auto_sab_{sab}",
+                        )
+                if st.form_submit_button("🔥 PRODUCIR 1 LOTE Y SUMAR POR SABOR", type="primary"):
+                    total_auto = sum(sabores_lote_auto.values())
+                    if total_auto <= 0:
+                        st.error("Indica al menos 1 rol producido en algún sabor.")
+                    else:
+                        with st.spinner("Actualizando bodega por sabor..."):
+                            for ing, cant_r in RECETA_ROL.items():
+                                ajustar_stock_hoja(sheet_inv, ing, -cant_r, unidad="g", categoria="Insumos")
+                            ajustar_stock_sabores_lote(sheet_inv, sabores_lote_auto)
+                            det_auto = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_lote_auto.items() if c > 0)
+                            registrar_ledger(
+                                sheet_gas,
+                                f"Lote ({det_auto}) - {st.session_state['user_name']}",
+                                0.0,
+                                total_auto,
+                                "Producción"
+                            )
+                        st.cache_data.clear()
+                        st.success(f"✅ +{total_auto} roles añadidos a Bodega Central ({det_auto}).")
+                        st.rerun()
 
         elif modo_cocina == "Producir Personalizado":
             with st.form("form_prod_personalizada"):
@@ -459,23 +502,35 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                             step=5.0,
                             key=f"pers_{ingrediente}"
                         )
-                piezas_obtenidas = st.number_input("Roles obtenidos en esta tanda", min_value=1, step=1, value=RENDIMIENTO_LOTE)
+                st.markdown("**Roles obtenidos por sabor en esta tanda:**")
+                sabores_pers = {}
+                c_pp1, c_pp2 = st.columns(2)
+                for i_pp, sab in enumerate(SABORES_MENU):
+                    val_def_p = RENDIMIENTO_LOTE if i_pp == 0 else 0
+                    with (c_pp1 if i_pp % 2 == 0 else c_pp2):
+                        sabores_pers[sab] = st.number_input(sab, min_value=0, step=1, value=val_def_p, key=f"pers_sab_{sab}")
+
                 if st.form_submit_button("🛠️ REGISTRAR PRODUCCIÓN PERSONALIZADA", type="primary"):
-                    with st.spinner("Actualizando bodega..."):
-                        for ing_usado, cant_usada in cantidades_usadas.items():
-                            if cant_usada > 0:
-                                ajustar_stock_hoja(sheet_inv, ing_usado, -cant_usada, unidad="g", categoria="Insumos")
-                        ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, piezas_obtenidas, unidad="pza", categoria="Producto Terminado")
-                        registrar_ledger(
-                            sheet_gas,
-                            f"Lote Personalizado {PRODUCTO_BASE} (+{piezas_obtenidas} pzas) - {st.session_state['user_name']}",
-                            0.0,
-                            piezas_obtenidas,
-                            "Producción"
-                        )
-                    st.cache_data.clear()
-                    st.success(f"✅ Producción registrada (+{piezas_obtenidas} roles en Bodega Central).")
-                    st.rerun()
+                    piezas_obtenidas = sum(sabores_pers.values())
+                    if piezas_obtenidas <= 0:
+                        st.error("Indica al menos 1 rol obtenido en algún sabor.")
+                    else:
+                        with st.spinner("Actualizando bodega por sabor..."):
+                            for ing_usado, cant_usada in cantidades_usadas.items():
+                                if cant_usada > 0:
+                                    ajustar_stock_hoja(sheet_inv, ing_usado, -cant_usada, unidad="g", categoria="Insumos")
+                            ajustar_stock_sabores_lote(sheet_inv, sabores_pers)
+                            det_pers = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_pers.items() if c > 0)
+                            registrar_ledger(
+                                sheet_gas,
+                                f"Lote Personalizado ({det_pers}) - {st.session_state['user_name']}",
+                                0.0,
+                                piezas_obtenidas,
+                                "Producción"
+                            )
+                        st.cache_data.clear()
+                        st.success(f"✅ Producción registrada (+{piezas_obtenidas} roles: {det_pers}).")
+                        st.rerun()
 
         else:
             tipo_merma = st.radio(
@@ -506,28 +561,28 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                             st.rerun()
 
                 elif tipo_merma == "🍩 Roles horneados en Bodega Central":
+                    sabor_merma_bod = st.selectbox("Sabor del rol mermado:", SABORES_MENU)
                     cant_merma = st.number_input("Cantidad de roles terminados perdidos en bodega", min_value=1, step=1, value=1)
                     motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Se quemaron en horno")
                     if st.form_submit_button("🗑️ REGISTRAR MERMA DE ROLES", type="primary"):
                         if not motivo_merma.strip():
                             st.error("Escribe el motivo para dejar evidencia en bitácora.")
                         else:
-                            ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, -cant_merma, unidad="pza", categoria="Producto Terminado")
+                            ajustar_stock_hoja(sheet_inv, sabor_merma_bod, -cant_merma, unidad="pza", categoria="Producto Terminado")
                             registrar_ledger(
                                 sheet_gas,
-                                f"{PRODUCTO_BASE} - {motivo_merma.strip()} [{st.session_state['user_name']}]",
+                                f"{sabor_merma_bod} - {motivo_merma.strip()} [{st.session_state['user_name']}]",
                                 0.0,
                                 cant_merma,
                                 "Merma"
                             )
                             st.cache_data.clear()
-                            st.success("✅ Merma descontada de Bodega Central y registrada.")
+                            st.success(f"✅ Merma de {sabor_merma_bod} descontada de Bodega Central y registrada.")
                             st.rerun()
 
                 else:
                     opciones_merma = df_inv[col_prod_inv].tolist() if (not df_inv.empty and col_prod_inv) else list(RECETA_ROL.keys())
-                    opciones_merma = [x for x in opciones_merma if x != PRODUCTO_BASE]
-                    item_merma = st.selectbox("Insumo con merma:", opciones_merma)
+                    opciones_merma = [x for x in opciones_merma if x != PRODUCTO_BASE and x not in SABORES_MENU]
                     cant_merma = st.number_input("Cantidad perdida (g / ml / pza)", min_value=0.1, step=5.0, value=10.0)
                     motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Queso crema caducado")
                     if st.form_submit_button("🗑️ REGISTRAR MERMA DE INSUMO", type="primary"):
