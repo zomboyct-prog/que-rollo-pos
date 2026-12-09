@@ -71,11 +71,17 @@ RECETA_ROL = {
 SABORES_MENU = [
     "Rol Clásico",
     "Rol Nutella",
-    "Rol Ferrero",
+    "Rol Nutella Queso de Bola",
     "Rol Oreo",
     "Rol Dulce de Leche",
     "Rol Frutos Rojos",
     "Rol Hershey's Cookies",
+]
+
+# Desechables y etiquetas asociados a cada rol (se descuentan al producir solo si hay stock)
+EMPAQUE_POR_ROL = [
+    {"nombre": "Domo para rol", "keywords": ["domo"], "por_rol": 1},
+    {"nombre": "Etiqueta Qué Rollo", "keywords": ["etiqueta", "sticker"], "por_rol": 1},
 ]
 
 SABORES_CAFE = [
