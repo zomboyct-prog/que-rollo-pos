@@ -25,6 +25,7 @@ from db_sheets import (
     generar_codigo_transferencia,
     ejecutar_con_reintento,
     ajustar_stock_hoja,
+    ajustar_stock_sabores_lote,
     registrar_ledger,
     registrar_entrega_custodia,
     calcular_custodia_equipo,
@@ -82,7 +83,7 @@ def render_tab_ventas(ctx):
     sheet_inv = ctx["sheet_inv"]
     sheet_v = ctx["sheet_v"]
     sheet_entregas = ctx["sheet_entregas"]
-    stock_bodega = ctx["stock_bodega"]
+    stock_bodega_sabores = ctx["stock_bodega_sabores"]
     es_admin = ctx["es_admin"]
     es_produccion = ctx["es_produccion"]
     usuario_actual = ctx["user_name"]
@@ -133,44 +134,48 @@ def render_tab_ventas(ctx):
 
     df_ent_live = obtener_df("Entregas")
     custodia_live = calcular_custodia_equipo(df_ent_live)
-    resumen_stock = calcular_resumen_stock_global(stock_bodega, custodia_live)
+    resumen_stock = calcular_resumen_stock_global(stock_bodega_sabores, custodia_live)
     mi_custodia = custodia_live.get(usuario_actual, {})
     mis_roles_en_mano = mi_custodia.get("en_mano", 0)
+    mis_sabores_en_mano = mi_custodia.get("sabores_en_mano", {})
     mis_pendientes_aceptar = mi_custodia.get("pendientes_aceptar", 0)
     mis_recibidos = mi_custodia.get("recibidos", 0)
     mis_vendidos = mi_custodia.get("vendidos", 0)
     ultimo_desglose = obtener_ultimo_desglose_vendedor(df_ent_live, usuario_actual)
+    # --- VISIBILIDAD EN VIVO DE CUÁNTOS ROLES TIENE CADA INTEGRANTE Y POR SABOR ---
+    with st.expander("👥 Ver stock en vivo por sabor y por integrante", expanded=False):
+        st.markdown("**🥐 Stock Total Separado por Sabor:**")
+        filas_sabor_global = [
+            {
+                "Sabor": s,
+                "🏭 Bodega Central": resumen_stock["por_sabor_bodega"][s],
+                "🎒 En Manos del Equipo": resumen_stock["por_sabor_equipo"][s],
+                "📦 Por Confirmar": resumen_stock["por_sabor_transito"][s],
+                "🥐 Stock Total": resumen_stock["por_sabor_total"][s],
+            }
+            for s in SABORES_MENU
+        ]
+        st.dataframe(pd.DataFrame(filas_sabor_global), use_container_width=True, hide_index=True)
 
-    # --- SEMÁFORO DE STOCK: TU MANO + BODEGA CENTRAL + STOCK TOTAL ---
-    if mis_roles_en_mano <= 0:
-        bg_mano, ico_mano, msg_mano = "#FFD6D6", "🔴", "SIN ROLES EN TU MANO"
-    elif mis_roles_en_mano <= 3:
-        bg_mano, ico_mano, msg_mano = "#FFD6A5", "🟠", f"TU MANO: {mis_roles_en_mano} rol(es)"
-    else:
-        bg_mano, ico_mano, msg_mano = "#CAFFBF", "🟢", f"TU MANO: {mis_roles_en_mano} roles"
-
-    b1, b2, b3 = st.columns(3)
-    with b1:
-        st.markdown(f"<div class='qr-badge' style='background:{bg_mano};'>{ico_mano} {msg_mano}</div>", unsafe_allow_html=True)
-    with b2:
-        color_bod = "#CAFFBF" if resumen_stock["bodega"] > 6 else ("#FFD6A5" if resumen_stock["bodega"] > 0 else "#FFADAD")
-        st.markdown(f"<div class='qr-badge' style='background:{color_bod};'>🏭 BODEGA CENTRAL: {resumen_stock['bodega']}</div>", unsafe_allow_html=True)
-    with b3:
-        st.markdown(f"<div class='qr-badge' style='background:#D4F8E8;'>🥐 STOCK TOTAL: {resumen_stock['total']} roles</div>", unsafe_allow_html=True)
-
-    # --- VISIBILIDAD EN VIVO DE CUÁNTOS ROLES TIENE CADA INTEGRANTE ---
-    with st.expander("👥 Ver stock en vivo del equipo (Quién tiene cuántos roles ahora)", expanded=False):
+        st.markdown("**👥 Quién tiene roles ahora:**")
         filas_stock_eq = [{
             "Ubicación / Integrante": "🏭 Bodega Central (Sin asignar)",
             "Roles Disponibles": resumen_stock["bodega"],
             "En Tránsito (Por confirmar)": 0,
+            "Desglose por Sabor": ", ".join(
+                f"{c} {s.replace('Rol ', '')}" for s, c in resumen_stock["por_sabor_bodega"].items() if c > 0
+            ) or "—",
         }]
         for integrante, d in custodia_live.items():
             if d["en_mano"] > 0 or d["pendientes_aceptar"] > 0:
+                desglose_u = ", ".join(
+                    f"{c} {s.replace('Rol ', '')}" for s, c in d.get("sabores_en_mano", {}).items() if c > 0
+                ) or "—"
                 filas_stock_eq.append({
                     "Ubicación / Integrante": f"🎒 {integrante}",
                     "Roles Disponibles": d["en_mano"],
                     "En Tránsito (Por confirmar)": d["pendientes_aceptar"],
+                    "Desglose por Sabor": desglose_u,
                 })
         st.dataframe(pd.DataFrame(filas_stock_eq), use_container_width=True, hide_index=True)
         st.caption(
@@ -225,8 +230,10 @@ def render_tab_ventas(ctx):
         cols_roles = st.columns(2)
         items_a_cobrar = []
         for idx_r, sab in enumerate(SABORES_MENU):
+            en_mano_s = mis_sabores_en_mano.get(sab, 0)
+            etiqueta_s = f"{sab.replace('Rol ', '')} (en mano: {en_mano_s})" if en_mano_s > 0 else sab.replace("Rol ", "")
             with (cols_roles[0] if idx_r % 2 == 0 else cols_roles[1]):
-                q_r = st.number_input(sab.replace("Rol ", ""), min_value=0, step=1, key=f"qty_rol_{sab}")
+                q_r = st.number_input(etiqueta_s, min_value=0, step=1, key=f"qty_rol_{sab}")
                 if q_r > 0:
                     items_a_cobrar.append({
                         "desc": sab,
@@ -818,7 +825,7 @@ def render_tab_entregas(ctx):
     sheet_inv = ctx["sheet_inv"]
     sheet_gas = ctx["sheet_gas"]
     sheet_entregas = ctx["sheet_entregas"]
-    stock_bodega = ctx["stock_bodega"]
+    stock_bodega_sabores = ctx["stock_bodega_sabores"]
     es_admin = ctx["es_admin"]
     es_produccion = ctx["es_produccion"]
     usuario_actual = ctx["user_name"]
@@ -835,7 +842,7 @@ def render_tab_entregas(ctx):
 
     df_ent = obtener_df("Entregas")
     custodia_map = calcular_custodia_equipo(df_ent)
-    resumen_stock = calcular_resumen_stock_global(stock_bodega, custodia_map)
+    resumen_stock = calcular_resumen_stock_global(stock_bodega_sabores, custodia_map)
 
     k1, k2, k3 = st.columns(3)
     k1.metric("🏭 Bodega Central (Sin asignar)", f"{resumen_stock['bodega']} roles")
@@ -962,30 +969,7 @@ def render_tab_entregas(ctx):
                 "Devueltos": d["devueltos"],
                 "Merma Ruta": d["merma_ruta"],
                 "Roles en Mano": d["en_mano"],
-                "Efectivo Ventas ($)": round(d["efectivo_ventas"], 2),
-                "Efectivo Entregado ($)": round(d["efectivo_entregado"], 2),
-                "Efectivo Pendiente ($)": round(d["efectivo_pendiente"], 2),
-            })
-
-    if filas_tablero:
-        st.dataframe(pd.DataFrame(filas_tablero), use_container_width=True, hide_index=True)
-        top_vendedores = sorted(
-            [(u, d["vendidos"]) for u, d in custodia_map.items() if d["vendidos"] > 0],
-            key=lambda x: x[1],
-            reverse=True,
-        )[:3]
-        if top_vendedores:
-            medallas = ["🥇", "🥈", "🥉"]
-            cols_podio = st.columns(len(top_vendedores))
-            for idx_top, (nom_top, v_top) in enumerate(top_vendedores):
-                cols_podio[idx_top].metric(f"{medallas[idx_top]} Top Ventas Registradas", f"{v_top} roles", delta=nom_top.split(" (")[0])
-    else:
-        st.info("Aún no hay entregas de roles asignadas a vendedores. Usa el formulario de abajo cuando Producción entregue roles.")
-
-    st.divider()
-    col_ent1, col_ent2 = st.columns(2)
-
-    # --- COLUMNA 1: SALIDA DE COCINA (DESCUENTA DE BODEGA CENTRAL) ---
+    # --- COLUMNA 1: SALIDA DE COCINA (DESCUENTA POR SABOR DE BODEGA CENTRAL) ---
     with col_ent1:
         st.markdown("#### 🥐 1. Salida de Cocina → Integrante")
         if es_produccion:
@@ -996,20 +980,33 @@ def render_tab_entregas(ctx):
                 sabores_entrega = {}
                 c_s1, c_s2 = st.columns(2)
                 for i_s, sab in enumerate(SABORES_MENU):
+                    disp_sab = resumen_stock["por_sabor_bodega"].get(sab, 0)
                     with (c_s1 if i_s % 2 == 0 else c_s2):
-                        sabores_entrega[sab] = st.number_input(sab, min_value=0, step=1, value=0, key=f"ent_{sab}")
+                        sabores_entrega[sab] = st.number_input(
+                            f"{sab.replace('Rol ', '')} (Bodega: {disp_sab})",
+                            min_value=0,
+                            step=1,
+                            value=0,
+                            key=f"ent_{sab}",
+                        )
 
                 notas_ent = st.text_input("Notas / Horario / Punto de venta", placeholder="Ej. Venta edificio B")
                 if st.form_submit_button("📤 REGISTRAR ENTREGA DE ROLES", type="primary", use_container_width=True):
                     total_roles_ent = sum(sabores_entrega.values())
+                    faltantes = [
+                        f"{s} (pides {c}, hay {resumen_stock['por_sabor_bodega'].get(s, 0)})"
+                        for s, c in sabores_entrega.items()
+                        if c > resumen_stock["por_sabor_bodega"].get(s, 0)
+                    ]
                     if total_roles_ent <= 0:
                         st.error("Selecciona al menos 1 rol para entregar.")
-                    elif total_roles_ent > resumen_stock["bodega"]:
-                        st.error(f"🚫 Solo hay **{resumen_stock['bodega']} rol(es)** en Bodega Central. Produce un lote primero.")
+                    elif faltantes:
+                        st.error("🚫 Stock insuficiente en Bodega Central para: " + ", ".join(faltantes))
                     else:
                         detalle_txt = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_entrega.items() if c > 0)
                         estado_inicial = "CONFIRMADA" if vendedor_dest == usuario_actual else "PENDIENTE"
-                        ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, -total_roles_ent, unidad="pza", categoria="Producto Terminado")
+                        deltas_salida = {s: -c for s, c in sabores_entrega.items() if c > 0}
+                        ajustar_stock_sabores_lote(sheet_inv, deltas_salida)
                         registrar_entrega_custodia(
                             sheet_entregas,
                             tipo="SALIDA_COCINA",
@@ -1022,7 +1019,7 @@ def render_tab_entregas(ctx):
                             notas=notas_ent,
                         )
                         st.cache_data.clear()
-                        st.success(f"✅ {total_roles_ent} rol(es) descontados de Bodega y enviados a **{vendedor_dest}** ({estado_inicial}).")
+                        st.success(f"✅ {total_roles_ent} rol(es) descontados por sabor de Bodega y enviados a **{vendedor_dest}** ({estado_inicial}).")
                         st.rerun()
         else:
             st.warning("🔒 Solo **Nelly Alba (Producción)** y **Juan Ángel (Admin)** pueden registrar salidas de cocina.")
@@ -1045,6 +1042,7 @@ def render_tab_entregas(ctx):
                 quien_cort = st.selectbox("¿De la custodia de quién sale?", list(EQUIPO_QUERROLLO.keys()), index=list(EQUIPO_QUERROLLO.keys()).index(usuario_actual)) if es_produccion else usuario_actual
                 if not es_produccion:
                     st.write(f"Vendedor: **{usuario_actual}**")
+                sabor_cort = st.selectbox("Sabor del rol dado de cortesía:", SABORES_MENU)
                 cant_cort = st.number_input("Roles dados como cortesía / degustación", min_value=1, step=1, value=1)
                 motivo_cort = st.text_input("¿A quién o por qué se regaló?", placeholder="Ej. Degustación maestros / promo")
                 if st.form_submit_button("🎁 REGISTRAR CORTESÍA (COSTO $0)", type="primary", use_container_width=True):
@@ -1060,14 +1058,14 @@ def render_tab_entregas(ctx):
                             entrega_de=quien_cort,
                             recibe_a="Cortesía / Degustación",
                             cant_roles=cant_cort,
-                            detalle_sabores=motivo_cort.strip(),
+                            detalle_sabores=f"{cant_cort} {sabor_cort.replace('Rol ', '')}",
                             estado="CONFIRMADA",
                             monto_efectivo=0.0,
-                            notas=f"Autorizó/registró {usuario_actual}",
+                            notas=f"{motivo_cort.strip()} | Registró {usuario_actual}",
                         )
                         registrar_ledger(
                             sheet_gas,
-                            f"Cortesía {PRODUCTO_BASE} ({quien_cort}) - {motivo_cort.strip()}",
+                            f"Cortesía {sabor_cort} ({quien_cort}) - {motivo_cort.strip()}",
                             0.0,
                             cant_cort,
                             "Cortesía"
@@ -1081,27 +1079,35 @@ def render_tab_entregas(ctx):
                 quien_devuelve = st.selectbox("¿Quién devuelve?", list(EQUIPO_QUERROLLO.keys()), index=list(EQUIPO_QUERROLLO.keys()).index(usuario_actual)) if es_produccion else usuario_actual
                 if not es_produccion:
                     st.write(f"Vendedor: **{usuario_actual}**")
-                cant_dev = st.number_input("Cantidad de roles devueltos en buen estado", min_value=1, step=1, value=1)
-                detalle_dev = st.text_input("Sabores devueltos", placeholder="Ej. 2 Clásico, 1 Oreo")
+                st.caption("Indica cuántos roles de cada sabor regresan a Bodega Central:")
+                sabores_dev = {}
+                c_d1, c_d2 = st.columns(2)
+                for i_d, sab in enumerate(SABORES_MENU):
+                    with (c_d1 if i_d % 2 == 0 else c_d2):
+                        sabores_dev[sab] = st.number_input(sab.replace("Rol ", ""), min_value=0, step=1, value=0, key=f"dev_{sab}")
                 if st.form_submit_button("📥 REGISTRAR DEVOLUCIÓN A COCINA", type="primary", use_container_width=True):
+                    cant_dev = sum(sabores_dev.values())
                     disp_dev = custodia_map.get(quien_devuelve, {}).get("en_mano", 0)
-                    if cant_dev > disp_dev:
+                    if cant_dev <= 0:
+                        st.error("Indica al menos 1 rol para devolver.")
+                    elif cant_dev > disp_dev:
                         st.error(f"🚫 {quien_devuelve} solo tiene {disp_dev} rol(es) en mano para devolver.")
                     else:
-                        ajustar_stock_hoja(sheet_inv, PRODUCTO_BASE, cant_dev, unidad="pza", categoria="Producto Terminado")
+                        detalle_dev = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_dev.items() if c > 0)
+                        ajustar_stock_sabores_lote(sheet_inv, sabores_dev)
                         registrar_entrega_custodia(
                             sheet_entregas,
                             tipo="DEVOLUCION_COCINA",
                             entrega_de=quien_devuelve,
                             recibe_a="Nelly Alba (Producción)",
                             cant_roles=cant_dev,
-                            detalle_sabores=detalle_dev if detalle_dev.strip() else "Sobrantes en buen estado",
+                            detalle_sabores=detalle_dev,
                             estado="CONFIRMADA",
                             monto_efectivo=0.0,
                             notas=f"Registrado por {usuario_actual}",
                         )
                         st.cache_data.clear()
-                        st.success(f"✅ {cant_dev} rol(es) devueltos a Bodega Central y descontados de {quien_devuelve}.")
+                        st.success(f"✅ {cant_dev} rol(es) devueltos por sabor a Bodega Central y descontados de {quien_devuelve}.")
                         st.rerun()
 
         elif operacion_vendedor == "💔 Reportar rol dañado en traslado":
@@ -1109,6 +1115,7 @@ def render_tab_entregas(ctx):
                 quien_merma_r = st.selectbox("Vendedor:", list(EQUIPO_QUERROLLO.keys()), index=list(EQUIPO_QUERROLLO.keys()).index(usuario_actual)) if es_produccion else usuario_actual
                 if not es_produccion:
                     st.write(f"Vendedor: **{usuario_actual}**")
+                sabor_mr = st.selectbox("Sabor del rol dañado:", SABORES_MENU)
                 cant_mr = st.number_input("Roles dañados en traslado", min_value=1, step=1, value=1)
                 motivo_mr = st.text_input("Motivo obligatorio", placeholder="Ej. Se aplastó caja en traslado")
                 if st.form_submit_button("🗑️ REPORTAR MERMA EN RUTA", type="primary", use_container_width=True):
@@ -1124,12 +1131,12 @@ def render_tab_entregas(ctx):
                             entrega_de=quien_merma_r,
                             recibe_a="Merma en Ruta",
                             cant_roles=cant_mr,
-                            detalle_sabores=motivo_mr.strip(),
+                            detalle_sabores=f"{cant_mr} {sabor_mr.replace('Rol ', '')}",
                             estado="CONFIRMADA",
                             monto_efectivo=0.0,
-                            notas=f"Reportado por {usuario_actual}",
+                            notas=f"{motivo_mr.strip()} | Reportó {usuario_actual}",
                         )
-                        registrar_ledger(sheet_gas, f"Merma en ruta ({quien_merma_r}) - {motivo_mr.strip()}", 0.0, cant_mr, "Merma")
+                        registrar_ledger(sheet_gas, f"Merma en ruta {sabor_mr} ({quien_merma_r}) - {motivo_mr.strip()}", 0.0, cant_mr, "Merma")
                         st.cache_data.clear()
                         st.success("✅ Merma en ruta descontada de custodia y registrada en auditoría.")
                         st.rerun()
