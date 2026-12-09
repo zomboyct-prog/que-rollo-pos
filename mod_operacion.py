@@ -142,6 +142,24 @@ def render_tab_ventas(ctx):
     mis_recibidos = mi_custodia.get("recibidos", 0)
     mis_vendidos = mi_custodia.get("vendidos", 0)
     ultimo_desglose = obtener_ultimo_desglose_vendedor(df_ent_live, usuario_actual)
+
+    # --- SEMÁFORO DE STOCK (EN MI MANO, BODEGA CENTRAL Y STOCK TOTAL) ---
+    if mis_roles_en_mano <= 0:
+        bg_mano, ico_mano, msg_mano = "#FFD6D6", "🔴", "SIN ROLES EN MANO — Confirma entregas o haz pedido anticipado"
+    elif mis_roles_en_mano <= 3:
+        bg_mano, ico_mano, msg_mano = "#FFD6A5", "🟠", f"QUEDAN POCOS — {mis_roles_en_mano} rol(es) en tu mano"
+    else:
+        bg_mano, ico_mano, msg_mano = "#CAFFBF", "🟢", f"EN TU MANO: {mis_roles_en_mano} roles"
+
+    b_col1, b_col2, b_col3 = st.columns(3)
+    with b_col1:
+        st.markdown(f"<div class='qr-badge' style='background:{bg_mano};'>{ico_mano} {msg_mano}</div>", unsafe_allow_html=True)
+    with b_col2:
+        color_bod = "#CAFFBF" if resumen_stock["bodega"] > 6 else ("#FFD6A5" if resumen_stock["bodega"] > 0 else "#FFADAD")
+        st.markdown(f"<div class='qr-badge' style='background:{color_bod};'>🏭 BODEGA CENTRAL: {resumen_stock['bodega']} roles</div>", unsafe_allow_html=True)
+    with b_col3:
+        st.markdown(f"<div class='qr-badge' style='background:#D4F8E8;'>🥐 STOCK TOTAL: {resumen_stock['total']} roles</div>", unsafe_allow_html=True)
+
     # --- VISIBILIDAD EN VIVO DE CUÁNTOS ROLES TIENE CADA INTEGRANTE Y POR SABOR ---
     with st.expander("👥 Ver stock en vivo por sabor y por integrante", expanded=False):
         st.markdown("**🥐 Stock Total Separado por Sabor:**")
@@ -960,6 +978,9 @@ def render_tab_entregas(ctx):
     filas_tablero = []
     for integrante, d in custodia_map.items():
         if any([d["recibidos"], d["pendientes_aceptar"], d["vendidos"], d["devueltos"], d["merma_ruta"], d["cortesias"], d["efectivo_pendiente"]]):
+            desglose_sab = ", ".join(
+                f"{c} {s.replace('Rol ', '')}" for s, c in d.get("sabores_en_mano", {}).items() if c > 0
+            ) or "—"
             filas_tablero.append({
                 "Integrante": integrante,
                 "Por Confirmar": d["pendientes_aceptar"],
@@ -969,6 +990,30 @@ def render_tab_entregas(ctx):
                 "Devueltos": d["devueltos"],
                 "Merma Ruta": d["merma_ruta"],
                 "Roles en Mano": d["en_mano"],
+                "Sabores en Mano": desglose_sab,
+                "Efectivo Ventas ($)": round(d["efectivo_ventas"], 2),
+                "Efectivo Entregado ($)": round(d["efectivo_entregado"], 2),
+                "Efectivo Pendiente ($)": round(d["efectivo_pendiente"], 2),
+            })
+
+    if filas_tablero:
+        st.dataframe(pd.DataFrame(filas_tablero), use_container_width=True, hide_index=True)
+        top_vendedores = sorted(
+            [(u, d["vendidos"]) for u, d in custodia_map.items() if d["vendidos"] > 0],
+            key=lambda x: x[1],
+            reverse=True,
+        )[:3]
+        if top_vendedores:
+            medallas = ["🥇", "🥈", "🥉"]
+            cols_podio = st.columns(len(top_vendedores))
+            for idx_top, (nom_top, v_top) in enumerate(top_vendedores):
+                cols_podio[idx_top].metric(f"{medallas[idx_top]} Top Ventas Registradas", f"{v_top} roles", delta=nom_top.split(" (")[0])
+    else:
+        st.info("Aún no hay entregas de roles asignadas a vendedores. Usa el formulario de abajo cuando Producción entregue roles.")
+
+    st.divider()
+    col_ent1, col_ent2 = st.columns(2)
+
     # --- COLUMNA 1: SALIDA DE COCINA (DESCUENTA POR SABOR DE BODEGA CENTRAL) ---
     with col_ent1:
         st.markdown("#### 🥐 1. Salida de Cocina → Integrante")
