@@ -1,3 +1,5 @@
+import json
+import math
 import datetime
 import pandas as pd
 import streamlit as st
@@ -15,6 +17,7 @@ from config import (
     SABORES_MENU,
     SABORES_CAFE,
     EQUIPO_QUERROLLO,
+    CANALES_VENTA,
     qr_base64,
     boton_info,
 )
@@ -26,6 +29,8 @@ from db_sheets import (
     ejecutar_con_reintento,
     ajustar_stock_hoja,
     ajustar_stock_sabores_lote,
+    asegurar_columnas_ventas,
+    descontar_empaque_regla,
     registrar_ledger,
     registrar_entrega_custodia,
     calcular_custodia_equipo,
@@ -35,6 +40,11 @@ from db_sheets import (
     construir_link_whatsapp_datos_transferencia,
 )
 from pdf_utils import generar_pdf_ticket
+from mod_costeo import (
+    obtener_resumen_motor_costeo,
+    calcular_cogs_venta_real,
+    calcular_costo_merma_real,
+)
 
 
 def _render_tarjeta_ticket_pasos(tk):
@@ -96,6 +106,10 @@ def render_tab_ventas(ctx):
         st.session_state["pos_estado"] = "ACTIVA"
         st.session_state["pos_pago_con"] = 0
         st.session_state["pos_transf_ok"] = False
+        st.session_state["pos_canal"] = "Mostrador"
+        st.session_state["pos_empaque"] = "Individual"
+        st.session_state["pos_descuento"] = 0.0
+        st.session_state["pos_envio_cobrado"] = 0.0
         st.session_state["pos_tipo_pedido"] = "⚡ Venta Inmediata (De mi stock en mano)"
         st.session_state["pos_tx_id"] = datetime.datetime.now().strftime("%Y%m%d%H%M%S%f")
         st.session_state["pos_ref_transfer"] = generar_codigo_transferencia()
@@ -135,6 +149,9 @@ def render_tab_ventas(ctx):
     df_ent_live = obtener_df("Entregas")
     custodia_live = calcular_custodia_equipo(df_ent_live)
     resumen_stock = calcular_resumen_stock_global(stock_bodega_sabores, custodia_live)
+    motor_costeo = obtener_resumen_motor_costeo()
+    cfg_cfo = motor_costeo["cfg"]
+    empaques_activos = [e["Tipo_Empaque"] for e in motor_costeo["res_emp_lista"] if e["Activo"]] or ["Individual"]
     mi_custodia = custodia_live.get(usuario_actual, {})
     mis_roles_en_mano = mi_custodia.get("en_mano", 0)
     mis_sabores_en_mano = mi_custodia.get("sabores_en_mano", {})
@@ -291,7 +308,19 @@ def render_tab_ventas(ctx):
                             "roles": 0,
                         })
 
-    total_venta = sum(it["subtotal"] for it in items_a_cobrar)
+        with st.expander("🚚 Canal, Empaque, Envío y Descuento (Opcional — Mostrador por defecto)", expanded=False):
+            ce1, ce2 = st.columns(2)
+            canal_venta = ce1.selectbox("Canal de venta:", CANALES_VENTA, key="pos_canal")
+            empaque_sel = ce2.selectbox("Presentación / Empaque:", empaques_activos, key="pos_empaque")
+            ce3, ce4 = st.columns(2)
+            descuento_pos = float(ce3.number_input("Descuento / Promo ($)", min_value=0.0, step=5.0, key="pos_descuento"))
+            default_envio = float(cfg_cfo.get("reparto_tarifa_cobrada", 35.0)) if canal_venta == "Envío Propio" else 0.0
+            envio_cobrado_pos = float(ce4.number_input("Tarifa de envío cobrada ($)", min_value=0.0, step=5.0, value=default_envio, key="pos_envio_cobrado"))
+            if canal_venta != "Mostrador" or descuento_pos > 0 or envio_cobrado_pos > 0:
+                st.caption(f"Canal: **{canal_venta}** | Empaque: **{empaque_sel}** | Envío: +${envio_cobrado_pos:,.0f} | Desc: -${descuento_pos:,.0f}")
+
+    subtotal_productos = sum(it["subtotal"] for it in items_a_cobrar)
+    total_venta = max(0.0, subtotal_productos - descuento_pos + envio_cobrado_pos)
     unidades_roles_descontar = sum(it["roles"] for it in items_a_cobrar)
     total_articulos = sum(it["cant"] for it in items_a_cobrar)
     resumen_productos_str = " + ".join(f"{it['cant']}x {it['desc']}" for it in items_a_cobrar) if items_a_cobrar else "Selecciona productos a la izquierda"
@@ -524,6 +553,34 @@ def render_tab_ventas(ctx):
 
                     if sheet_v:
                         try:
+                            # Cálculo contable automático (Fase 2): COGS Real, Comisión de Canal y Cuenta Destino
+                            asegurar_columnas_ventas(sheet_v)
+                            cogs_real_venta = calcular_cogs_venta_real(items_a_cobrar, empaque_sel, motor_costeo)
+
+                            comision_canal = 0.0
+                            if canal_venta == "DiDi Food":
+                                comision_canal = round(total_venta * 0.30, 2)
+                            elif canal_venta == "Uber Eats":
+                                comision_canal = round(total_venta * 0.30, 2)
+                            elif estado_real_guardar == "ACTIVA" and metodo_pago == "Tarjeta de crédito/débito":
+                                comision_canal = round(total_venta * (float(cfg_cfo.get("comision_terminal_pct", 3.5)) / 100.0), 2)
+
+                            if estado_real_guardar == "APARTADO":
+                                cuenta_destino = "Por_Cobrar"
+                            elif canal_venta in ("DiDi Food", "Uber Eats") or metodo_pago == "Tarjeta de crédito/débito":
+                                cuenta_destino = "Saldo_Por_Liberar"
+                            elif metodo_pago == "Transferencia":
+                                cuenta_destino = "Banco"
+                            else:
+                                cuenta_destino = "Caja_Chica"
+
+                            # Si el empaque es de combo (Caja_4 / Caja_6), descuenta la caja del almacén (no estricto)
+                            if empaque_sel != "Individual" and unidades_roles_descontar > 0:
+                                emp_meta = motor_costeo["mapa_empaques"].get(empaque_sel.lower(), {})
+                                roles_x_c = max(1, int(emp_meta.get("Roles", 4)))
+                                num_cajas = max(1, math.ceil(unidades_roles_descontar / float(roles_x_c)))
+                                descontar_empaque_regla(sheet_inv, motor_costeo["df_empaques"], empaque_sel, num_cajas)
+
                             # NOTA DE CONTABILIDAD DE STOCK:
                             # Los roles ya salieron de Bodega Central cuando se entregaron al vendedor.
                             # Aquí se descuentan únicamente de la custodia del vendedor (VENTA_VENDEDOR).
@@ -545,6 +602,14 @@ def render_tab_ventas(ctx):
                                     usuario_actual,
                                     ref_transfer_actual,
                                     lugar_entrega_actual.strip(),
+                                    canal_venta,
+                                    round(descuento_pos, 2),
+                                    comision_canal,
+                                    round(envio_cobrado_pos, 2),
+                                    empaque_sel,
+                                    cogs_real_venta,
+                                    cuenta_destino,
+                                    json.dumps(items_a_cobrar, ensure_ascii=False),
                                 ],
                             )
 
@@ -721,11 +786,17 @@ def render_tab_ventas(ctx):
 
                     if st.button(f"✅ CONFIRMAR COBRO #{f_folio}", key=f"ap_btn_ok_{f_folio}_{row_idx_ap}", type="primary", use_container_width=True):
                         try:
+                            asegurar_columnas_ventas(sheet_v)
+                            cta_ap = "Banco" if mp_cobro == "Transferencia" else ("Saldo_Por_Liberar" if mp_cobro == "Tarjeta de crédito/débito" else "Caja_Chica")
+                            com_ap = round(f_tot * (float(cfg_cfo.get("comision_terminal_pct", 3.5)) / 100.0), 2) if mp_cobro == "Tarjeta de crédito/débito" else 0.0
+
                             ejecutar_con_reintento(sheet_v.update_cell, row_idx_ap, 9, mp_cobro)
                             ejecutar_con_reintento(sheet_v.update_cell, row_idx_ap, 10, pago_con_ap)
                             ejecutar_con_reintento(sheet_v.update_cell, row_idx_ap, 11, "ACTIVA")
                             if ref_ap_final:
                                 ejecutar_con_reintento(sheet_v.update_cell, row_idx_ap, 14, ref_ap_final)
+                            ejecutar_con_reintento(sheet_v.update_cell, row_idx_ap, 18, com_ap)
+                            ejecutar_con_reintento(sheet_v.update_cell, row_idx_ap, 22, cta_ap)
 
                             # Si pagó en efectivo, actualizamos el efectivo recaudado en la custodia del vendedor
                             if sheet_entregas and mp_cobro == "Efectivo":
@@ -861,6 +932,7 @@ def render_tab_entregas(ctx):
     df_ent = obtener_df("Entregas")
     custodia_map = calcular_custodia_equipo(df_ent)
     resumen_stock = calcular_resumen_stock_global(stock_bodega_sabores, custodia_map)
+    motor_costeo_ent = obtener_resumen_motor_costeo()
 
     k1, k2, k3 = st.columns(3)
     k1.metric("🏭 Bodega Central (Sin asignar)", f"{resumen_stock['bodega']} roles")
@@ -1113,10 +1185,13 @@ def render_tab_entregas(ctx):
                             f"Cortesía {sabor_cort} ({quien_cort}) - {motivo_cort.strip()}",
                             0.0,
                             cant_cort,
-                            "Cortesía"
+                            "Cortesía",
+                            tipo_contable="OPERATIVO_CERO",
+                            usuario=usuario_actual,
+                            costo_merma_real=calcular_costo_merma_real("rol", sabor_cort, cant_cort, motor_costeo_ent),
                         )
                         st.cache_data.clear()
-                        st.success("✅ Cortesía descontada de tu custodia y registrada en auditoría.")
+                        st.success("✅ Cortesía descontada de tu custodia y valuada a costo real en auditoría.")
                         st.rerun()
 
         elif operacion_vendedor == "📦 Devolver roles sobrantes a Cocina":
@@ -1141,18 +1216,18 @@ def render_tab_entregas(ctx):
                         detalle_dev = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_dev.items() if c > 0)
                         ajustar_stock_sabores_lote(sheet_inv, sabores_dev)
                         registrar_entrega_custodia(
-                            sheet_entregas,
-                            tipo="DEVOLUCION_COCINA",
-                            entrega_de=quien_devuelve,
-                            recibe_a="Nelly Alba (Producción)",
-                            cant_roles=cant_dev,
-                            detalle_sabores=detalle_dev,
-                            estado="CONFIRMADA",
-                            monto_efectivo=0.0,
-                            notas=f"Registrado por {usuario_actual}",
+                        registrar_ledger(
+                            sheet_gas,
+                            f"Merma en ruta {sabor_mr} ({quien_merma_r}) - {motivo_mr.strip()}",
+                            0.0,
+                            cant_mr,
+                            "Merma",
+                            tipo_contable="OPERATIVO_CERO",
+                            usuario=usuario_actual,
+                            costo_merma_real=calcular_costo_merma_real("rol", sabor_mr, cant_mr, motor_costeo_ent),
                         )
                         st.cache_data.clear()
-                        st.success(f"✅ {cant_dev} rol(es) devueltos por sabor a Bodega Central y descontados de {quien_devuelve}.")
+                        st.success("✅ Merma en ruta descontada de custodia y valuada a costo real en auditoría.")
                         st.rerun()
 
         elif operacion_vendedor == "💔 Reportar rol dañado en traslado":
