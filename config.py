@@ -108,6 +108,45 @@ EQUIPO_QUERROLLO = {
     "Freddy": {"rol": "vendedor", "pin_key": "pin_freddy", "pin_default": "6666"},
 }
 
+# Catálogos Contables y Canales (Fase 2 CFO)
+CANALES_VENTA = [
+    "Mostrador",
+    "Envío Propio",
+    "DiDi Food",
+    "Uber Eats",
+    "Eventos / Mayoreo",
+]
+
+TIPOS_CONTABLES_GASTO = {
+    "COMPRA_INVENTARIO": "📦 Compra de Inventario (Entra a Activo/Bodega, no a gasto inmediato)",
+    "OPEX": "⚙️ Gasto Operativo / OPEX (Gas, CFE, Gasolina, Renta, Publicidad, Nómina)",
+    "ACTIVO_FIJO": "🏭 Compra de Equipo / Activo Fijo (Horno, batidora, mobiliario)",
+    "PAGO_DEUDA": "💳 Pago de Deuda / Tarjeta (Reduce Pasivo y Caja, no afecta utilidad)",
+    "RETIRO_CAPITAL": "💼 Retiro de Utilidad del Dueño (Afecta Capital, no la utilidad operativa)",
+    "APORTACION_CAPITAL": "💰 Aportación de Capital / Inversión (Suma a Caja/Banco y Capital)",
+}
+
+SUBCATEGORIAS_OPEX = [
+    "Gas_LP",
+    "CFE",
+    "Gasolina_Surtido",
+    "Gasolina_Reparto",
+    "Limpieza",
+    "Publicidad",
+    "Renta",
+    "Nomina",
+    "Mantenimiento",
+    "Otros_Fijos",
+]
+
+CUENTAS_TESORERIA = [
+    "Caja_Chica",
+    "Banco",
+    "Saldo_Por_Liberar",
+    "Tarjeta_Credito",
+    "Credito_Proveedor",
+]
+
 
 # ==========================================
 #   SEMILLAS EXACTAS DEL EXCEL (FASE 1 CFO)
@@ -235,6 +274,11 @@ CONFIG_COSTOS_OP_SEED = [
     # 6. Apps e Impuestos
     ("apps_retencion_impuestos_pct", "Impuestos", 10.1, "%", "Retención estimada ISR+IVA en plataformas digitales (DiDi/Uber)"),
     ("tasa_impuesto_utilidad_pct", "Impuestos", 2.0, "%", "Provisión estimada de impuestos sobre utilidad/RESICO"),
+    # 7. Comisiones y Saldos Iniciales de Tesorería (Fase 2)
+    ("comision_terminal_pct", "Comisiones", 3.5, "%", "Comisión promedio de terminal bancaria (Mercado Pago / Clip)"),
+    ("saldo_inicial_caja", "Tesoreria", 0.0, "$", "Saldo inicial real en Caja Chica al arrancar control financiero"),
+    ("saldo_inicial_banco", "Tesoreria", 0.0, "$", "Saldo inicial real en Cuenta Bancaria / Mercado Pago"),
+    ("capital_inicial_aportado", "Tesoreria", 0.0, "$", "Capital inicial o inversión propia aportada al negocio"),
 ]
 
 
