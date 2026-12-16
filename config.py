@@ -8,6 +8,7 @@ import streamlit as st
 NOMBRE_SHEET = os.getenv("SHEET_NAME", "Ventas_RolesCanela")
 PRODUCTO_BASE = "Rol de Canela Base"
 RENDIMIENTO_LOTE = 12
+GRAMAJE_PORCION_DEFAULT = 125.0
 PRECIO_PIEZA_DEFAULT = 55.0
 PRECIO_CAFE_INDIVIDUAL = 55.0
 PRECIO_PROMO_COMBO = 95.0  # 1 Rol ($55) + 1 Café ($40 en promo)
@@ -38,7 +39,7 @@ COLOR_MENTA = (202, 255, 191)
 COLOR_CORAL = (255, 173, 173)
 COLOR_BLANCO = (255, 255, 255)
 
-# Receta exacta solo de la Masa para 12 roles (para cálculo de merma de masa cruda)
+# Receta exacta solo de la Masa para 12 roles (según Costeo de QUE ROLLO_LISTO - ROLE.csv)
 RECETA_MASA = {
     "Harina de trigo": 570.0,
     "Leche en polvo": 30.0,
@@ -48,7 +49,7 @@ RECETA_MASA = {
     "Azúcar blanca": 60.0,
     "Sal": 5.0,
     "Huevo": 2.0,
-    "Mantequilla": 90.0,
+    "Mantequilla": 85.0,
 }
 
 # Receta completa oficial para 1 lote de 12 roles (Masa + Relleno + Frosting)
@@ -68,6 +69,7 @@ RECETA_ROL = {
     "Canela molida": 10.0,
 }
 
+# Carta oficial de 10 sabores ¡Qué Rollo!
 SABORES_MENU = [
     "Rol Clásico",
     "Rol Nutella",
@@ -75,12 +77,15 @@ SABORES_MENU = [
     "Rol Oreo",
     "Rol Dulce de Leche",
     "Rol Frutos Rojos",
-    "Rol Hershey's Cookies",
+    "Rol Pistache",
+    "Rol S'mores",
+    "Rol Lotus",
+    "Rol Tiramisú",
 ]
 
 # Desechables y etiquetas asociados a cada rol (se descuentan al producir solo si hay stock)
 EMPAQUE_POR_ROL = [
-    {"nombre": "Domo para rol", "keywords": ["domo"], "por_rol": 1},
+    {"nombre": "Domo para rol", "keywords": ["domo", "caja individual", "cajas"], "por_rol": 1},
     {"nombre": "Etiqueta Qué Rollo", "keywords": ["etiqueta", "sticker"], "por_rol": 1},
 ]
 
@@ -102,6 +107,135 @@ EQUIPO_QUERROLLO = {
     "Alejandra": {"rol": "vendedor", "pin_key": "pin_alejandra", "pin_default": "5555"},
     "Freddy": {"rol": "vendedor", "pin_key": "pin_freddy", "pin_default": "6666"},
 }
+
+
+# ==========================================
+#   SEMILLAS EXACTAS DEL EXCEL (FASE 1 CFO)
+# ==========================================
+# Columnas Inventario extendidas:
+# Producto, Cantidad Actual, Unidad, Categoria, Proveedor, Unidad_Compra,
+# Precio_Presentacion, Contenido_Presentacion, Costo_Unitario_Real,
+# Peso_Equiv_g, Stock_Minimo_Alerta, Es_Critico, Ultima_Actualizacion
+INSUMOS_SEED_EXCEL = [
+    # --- INSUMOS BASE (Valores exactos de Costeo de QUE ROLLO_LISTO - ROLE.csv) ---
+    {"Producto": "Harina de trigo", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 15.00, "Contenido_Presentacion": 1000.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 1140.0, "Es_Critico": "NO"},
+    {"Producto": "Leche en polvo", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 29.00, "Contenido_Presentacion": 120.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 60.0, "Es_Critico": "NO"},
+    {"Producto": "Levadura seca", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Sam's / Repostería", "Unidad_Compra": "kg", "Precio_Presentacion": 103.00, "Contenido_Presentacion": 450.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 45.0, "Es_Critico": "NO"},
+    {"Producto": "Leche", "Unidad": "ml", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "L", "Precio_Presentacion": 30.00, "Contenido_Presentacion": 1000.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 540.0, "Es_Critico": "NO"},
+    {"Producto": "Vainilla", "Unidad": "ml", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "L", "Precio_Presentacion": 19.00, "Contenido_Presentacion": 250.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 74.0, "Es_Critico": "NO"},
+    {"Producto": "Azúcar blanca", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 24.00, "Contenido_Presentacion": 1000.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 200.0, "Es_Critico": "NO"},
+    {"Producto": "Sal", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 18.00, "Contenido_Presentacion": 1000.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 50.0, "Es_Critico": "NO"},
+    {"Producto": "Huevo", "Unidad": "pz", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "pz", "Precio_Presentacion": 56.00, "Contenido_Presentacion": 30.0, "Peso_Equiv_g": 50.0, "Stock_Minimo_Alerta": 6.0, "Es_Critico": "NO"},
+    {"Producto": "Mantequilla", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 45.00, "Contenido_Presentacion": 180.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 420.0, "Es_Critico": "SI"},
+    {"Producto": "Azúcar mascabado", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 40.00, "Contenido_Presentacion": 1000.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 240.0, "Es_Critico": "NO"},
+    {"Producto": "Canela molida", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 12.00, "Contenido_Presentacion": 15.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 30.0, "Es_Critico": "NO"},
+    {"Producto": "Queso crema", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Sam's Club", "Unidad_Compra": "kg", "Precio_Presentacion": 216.00, "Contenido_Presentacion": 1360.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 320.0, "Es_Critico": "SI"},
+    {"Producto": "Azúcar pulverizada", "Unidad": "g", "Categoria": "Insumos", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 61.00, "Contenido_Presentacion": 1000.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 180.0, "Es_Critico": "NO"},
+    # --- EMPAQUES INDIVIDUALES (Valores exactos de tu Excel: $5.57 + $1.40 = $6.97) ---
+    {"Producto": "Domo para rol", "Unidad": "pz", "Categoria": "Desechables", "Proveedor": "Empaques", "Unidad_Compra": "paquete", "Precio_Presentacion": 557.00, "Contenido_Presentacion": 100.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 25.0, "Es_Critico": "SI"},
+    {"Producto": "Etiqueta Qué Rollo", "Unidad": "pz", "Categoria": "Desechables", "Proveedor": "Imprenta", "Unidad_Compra": "paquete", "Precio_Presentacion": 140.00, "Contenido_Presentacion": 100.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 25.0, "Es_Critico": "NO"},
+    # --- TOPPINGS BASE EDITABLES PARA LOS 10 SABORES ---
+    {"Producto": "Nutella", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Sam's / Walmart", "Unidad_Compra": "kg", "Precio_Presentacion": 185.00, "Contenido_Presentacion": 950.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 200.0, "Es_Critico": "SI"},
+    {"Producto": "Queso de Bola", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 145.00, "Contenido_Presentacion": 500.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 150.0, "Es_Critico": "SI"},
+    {"Producto": "Galleta Oreo", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 95.00, "Contenido_Presentacion": 456.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
+    {"Producto": "Dulce de Leche / Cajeta", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 89.00, "Contenido_Presentacion": 660.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 150.0, "Es_Critico": "NO"},
+    {"Producto": "Mermelada Frutos Rojos", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 75.00, "Contenido_Presentacion": 450.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
+    {"Producto": "Crema de Pistache", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Repostería", "Unidad_Compra": "kg", "Precio_Presentacion": 240.00, "Contenido_Presentacion": 500.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "SI"},
+    {"Producto": "Malvavisco Mini", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 48.00, "Contenido_Presentacion": 400.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
+    {"Producto": "Chocolate Semiamargo", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Repostería", "Unidad_Compra": "kg", "Precio_Presentacion": 120.00, "Contenido_Presentacion": 500.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
+    {"Producto": "Crema Lotus Biscoff", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 145.00, "Contenido_Presentacion": 400.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "SI"},
+    {"Producto": "Galleta Lotus Biscoff", "Unidad": "pz", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "paquete", "Precio_Presentacion": 88.00, "Contenido_Presentacion": 32.0, "Peso_Equiv_g": 8.0, "Stock_Minimo_Alerta": 10.0, "Es_Critico": "NO"},
+    {"Producto": "Cocoa en Polvo", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Repostería", "Unidad_Compra": "kg", "Precio_Presentacion": 90.00, "Contenido_Presentacion": 250.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 50.0, "Es_Critico": "NO"},
+    {"Producto": "Café Soluble Espresso", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 115.00, "Contenido_Presentacion": 200.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 40.0, "Es_Critico": "NO"},
+]
+
+# Sub-recetas exactas del Rol Base (Masa + Relleno + Frosting = 12 roles)
+RECETA_BASE_SUBRECETAS_SEED = [
+    # MASA
+    ("R01", PRODUCTO_BASE, "Masa", "Harina de trigo", 570.0, "g"),
+    ("R02", PRODUCTO_BASE, "Masa", "Leche en polvo", 30.0, "g"),
+    ("R03", PRODUCTO_BASE, "Masa", "Levadura seca", 15.0, "g"),
+    ("R04", PRODUCTO_BASE, "Masa", "Leche", 270.0, "ml"),
+    ("R05", PRODUCTO_BASE, "Masa", "Vainilla", 15.0, "ml"),
+    ("R06", PRODUCTO_BASE, "Masa", "Azúcar blanca", 60.0, "g"),
+    ("R07", PRODUCTO_BASE, "Masa", "Sal", 5.0, "g"),
+    ("R08", PRODUCTO_BASE, "Masa", "Huevo", 2.0, "pz"),
+    ("R09", PRODUCTO_BASE, "Masa", "Mantequilla", 85.0, "g"),
+    # RELLENO
+    ("R10", PRODUCTO_BASE, "Relleno", "Azúcar mascabado", 80.0, "g"),
+    ("R11", PRODUCTO_BASE, "Relleno", "Mantequilla", 70.0, "g"),
+    ("R12", PRODUCTO_BASE, "Relleno", "Canela molida", 10.0, "g"),
+    # FROSTING
+    ("R13", PRODUCTO_BASE, "Frosting", "Queso crema", 160.0, "g"),
+    ("R14", PRODUCTO_BASE, "Frosting", "Mantequilla", 55.0, "g"),
+    ("R15", PRODUCTO_BASE, "Frosting", "Vainilla", 22.0, "ml"),
+    ("R16", PRODUCTO_BASE, "Frosting", "Azúcar pulverizada", 60.0, "g"),
+    ("R17", PRODUCTO_BASE, "Frosting", "Sal", 2.0, "g"),
+]
+
+# Carta modular de 10 sabores (todos con Usa_Frosting_Base=SI por defecto, editable por sabor)
+CARTA_SABORES_SEED = [
+    ("Rol Clásico", "SI", "SI", "[]", 6.0, 55.0, 60.0, 30.0, 30.0),
+    ("Rol Nutella", "SI", "SI", '[{"insumo": "Nutella", "cantidad": 20.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
+    ("Rol Nutella Queso de Bola", "SI", "SI", '[{"insumo": "Nutella", "cantidad": 18.0, "unidad": "g"}, {"insumo": "Queso de Bola", "cantidad": 15.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
+    ("Rol Oreo", "SI", "SI", '[{"insumo": "Galleta Oreo", "cantidad": 20.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
+    ("Rol Dulce de Leche", "SI", "SI", '[{"insumo": "Dulce de Leche / Cajeta", "cantidad": 22.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
+    ("Rol Frutos Rojos", "SI", "SI", '[{"insumo": "Mermelada Frutos Rojos", "cantidad": 25.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
+    ("Rol Pistache", "SI", "SI", '[{"insumo": "Crema de Pistache", "cantidad": 20.0, "unidad": "g"}]', 6.0, 65.0, 60.0, 30.0, 30.0),
+    ("Rol S'mores", "SI", "SI", '[{"insumo": "Malvavisco Mini", "cantidad": 15.0, "unidad": "g"}, {"insumo": "Chocolate Semiamargo", "cantidad": 12.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
+    ("Rol Lotus", "SI", "SI", '[{"insumo": "Crema Lotus Biscoff", "cantidad": 18.0, "unidad": "g"}, {"insumo": "Galleta Lotus Biscoff", "cantidad": 1.0, "unidad": "pz"}]', 6.0, 65.0, 60.0, 30.0, 30.0),
+    ("Rol Tiramisú", "SI", "SI", '[{"insumo": "Cocoa en Polvo", "cantidad": 5.0, "unidad": "g"}, {"insumo": "Café Soluble Espresso", "cantidad": 3.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
+]
+
+# Empaques dinámicos: hoy solo Individual activo, pero motor listo para Caja 4 y Caja 6
+EMPAQUES_REGLAS_SEED = [
+    ("Individual", "Presentación individual (1 Domo/Caja + 1 Etiqueta)", 1, "SI", '[{"insumo": "Domo para rol", "cantidad": 1.0}, {"insumo": "Etiqueta Qué Rollo", "cantidad": 1.0}]'),
+    ("Caja_4", "Combo Caja de 4 Roles (Activar cuando lancen cajas)", 4, "NO", '[{"insumo": "Etiqueta Qué Rollo", "cantidad": 1.0}]'),
+    ("Caja_6", "Combo Caja de 6 Roles (Activar cuando lancen cajas)", 6, "NO", '[{"insumo": "Etiqueta Qué Rollo", "cantidad": 1.0}]'),
+]
+
+# Configuración inicial de Costos Operativos, Logística y Parámetros Financieros
+CONFIG_COSTOS_OP_SEED = [
+    # Producción y Receta
+    ("gramaje_porcion_g", "Receta", 125.0, "g", "Peso objetivo de cada rol crudo para calcular FLOOR(peso/gramaje)"),
+    ("merma_conservadora_pct", "Receta", 10.0, "%", "% de merma alternativo si no se usa Recargo Panadero"),
+    ("roles_mes_estimados", "Produccion", 200.0, "roles/mes", "Producción mensual estimada para prorrateo de gastos fijos y CFE"),
+    # 1. Gas LP (Horno)
+    ("gas_precio_tanque", "Gas_LP", 420.0, "$", "Precio de recarga del tanque de Gas LP"),
+    ("gas_kg_tanque", "Gas_LP", 20.0, "kg", "Capacidad del tanque de Gas LP en kg"),
+    ("gas_consumo_kg_hr", "Gas_LP", 0.45, "kg/hr", "Consumo estimado del horno de gas por hora"),
+    ("gas_minutos_horneada", "Gas_LP", 40.0, "min", "Minutos totales por horneada (precalentado + horneado)"),
+    ("gas_roles_por_horneada", "Gas_LP", 12.0, "roles", "Cantidad de roles que caben por horneada"),
+    # 2. Electricidad (CFE)
+    ("cfe_recibo_bimestral", "Electricidad", 1200.0, "$", "Monto del recibo bimestral de CFE"),
+    ("cfe_pct_negocio", "Electricidad", 25.0, "%", "Porcentaje del consumo eléctrico asignado a ¡Qué Rollo!"),
+    ("cfe_usar_horno_electrico", "Electricidad", 0.0, "bool", "1 = sumar costo extra de horno eléctrico por kWh, 0 = solo gas"),
+    ("cfe_kwh_por_horneada", "Electricidad", 1.8, "kWh", "Consumo en kWh por horneada si se usa horno eléctrico"),
+    ("cfe_precio_kwh", "Electricidad", 3.5, "$/kWh", "Tarifa promedio del kWh"),
+    # 3A. Gasolina de Surtido / Compras (se prorratea en costo operativo del rol)
+    ("gasolina_precio_litro", "Gasolina", 24.5, "$/L", "Precio actual del litro de gasolina"),
+    ("gasolina_rendimiento_km_l", "Gasolina", 11.0, "km/L", "Rendimiento promedio del vehículo"),
+    ("surtido_vueltas_mes", "Gasolina_Surtido", 4.0, "vueltas/mes", "Vueltas mensuales a Sam's, Walmart, mercado"),
+    ("surtido_km_vuelta", "Gasolina_Surtido", 14.0, "km", "Kilómetros ida y vuelta por viaje de surtido"),
+    # 3B. Gasolina de Reparto / Envío Propio (CUENTA SEPARADA, NO se mezcla con mostrador)
+    ("reparto_km_ida_vuelta", "Gasolina_Reparto", 10.0, "km", "Distancia promedio ida y vuelta por entrega a domicilio"),
+    ("reparto_desgaste_por_km", "Gasolina_Reparto", 1.5, "$/km", "Desgaste estimado de llantas/aceite/mantenimiento por km"),
+    ("reparto_tarifa_cobrada", "Gasolina_Reparto", 35.0, "$/envio", "Tarifa de envío que le cobras al cliente en reparto propio"),
+    # 4. Gastos Fijos e Invisibles mensuales
+    ("fijo_limpieza_papel_mes", "Fijos_Invisibles", 250.0, "$/mes", "Limpieza, jabón, papel encerado, aluminio, guantes"),
+    ("fijo_agua_internet_mes", "Fijos_Invisibles", 150.0, "$/mes", "Prorrateo de agua potable e internet"),
+    ("fijo_renta_mes", "Fijos_Invisibles", 0.0, "$/mes", "Renta mensual de espacio o cocina"),
+    ("fijo_publicidad_mes", "Fijos_Invisibles", 200.0, "$/mes", "Publicidad en Instagram / Facebook Ads / volantes"),
+    ("fijo_mantenimiento_mes", "Fijos_Invisibles", 100.0, "$/mes", "Mantenimiento preventivo de equipo"),
+    ("fijo_depreciacion_mes", "Fijos_Invisibles", 250.0, "$/mes", "Depreciación mensual estimada de horno, batidora y refri"),
+    # 5. Mano de Obra / Sueldo Propio (con interruptor)
+    ("mo_horas_por_lote", "Mano_Obra", 2.0, "hrs/lote", "Horas efectivas de trabajo por lote de 12 roles"),
+    ("mo_tarifa_hora", "Mano_Obra", 65.0, "$/hr", "Tarifa objetivo por hora de trabajo"),
+    ("mo_incluir_en_precio", "Mano_Obra", 1.0, "bool", "1 = incluir sueldo propio en cálculo de precios, 0 = excluir"),
+    # 6. Apps e Impuestos
+    ("apps_retencion_impuestos_pct", "Impuestos", 10.1, "%", "Retención estimada ISR+IVA en plataformas digitales (DiDi/Uber)"),
+    ("tasa_impuesto_utilidad_pct", "Impuestos", 2.0, "%", "Provisión estimada de impuestos sobre utilidad/RESICO"),
+]
 
 
 # ==========================================
@@ -388,7 +522,7 @@ def render_banner():
             {img_html}
             <div>
                 <p class="qr-banner-title">QUÉ ROLLO POS</p>
-                <p class="qr-banner-sub">Mucho rollo, mucho sabor • Roles de Canela, Cafés, Custodia y Finanzas</p>
+                <p class="qr-banner-sub">Mucho rollo, mucho sabor • Roles de Canela, Cafés, Costeo CFO y Finanzas</p>
             </div>
         </div>
         """,
