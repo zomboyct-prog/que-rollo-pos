@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import random
@@ -551,6 +552,190 @@ def descontar_empaque_por_roles(sheet_inv, cantidad_roles):
             stock_actual = int(float(str(fila_m[col_cant].iloc[0]).replace(",", "").strip() or 0))
         except Exception:
             stock_actual = 0
+
+        if stock_actual > 0:
+            necesario = int(cantidad_roles) * int(item.get("por_rol", 1))
+            a_descontar = min(stock_actual, necesario)
+            if a_descontar > 0:
+                ajustar_stock_hoja(sheet_inv, nombre_en_hoja, -a_descontar, unidad="pza", categoria="Desechables")
+                resumen_desc.append(f"{nombre_en_hoja}: -{a_descontar}")
+    return resumen_desc
+
+
+@st.cache_data(ttl=60)
+def obtener_ventas_historial():
+    _, _, sheet_v, _, _, _, _ = obtener_recursos()
+    if sheet_v:
+        try:
+            return sheet_v.get_all_values()
+        except Exception:
+            return []
+    return []
+
+
+@st.cache_data(ttl=60)
+def obtener_df(hoja):
+    _, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas, sheet_permisos = obtener_recursos()
+    hojas_dict = {
+        "Inventario": sheet_inv,
+        "Ventas": sheet_v,
+        "Gastos": sheet_gas,
+        "Deudas": sheet_deudas,
+        "Entregas": sheet_entregas,
+        "Permisos": sheet_permisos,
+    }
+    sheet = hojas_dict.get(hoja)
+    if sheet:
+        try:
+            valores = sheet.get_all_values()
+            if not valores or len(valores) < 2:
+                return pd.DataFrame()
+            headers = [str(h).strip() for h in valores[0]]
+            filas = [f[:len(headers)] + [""] * max(0, len(headers) - len(f)) for f in valores[1:]]
+            df = pd.DataFrame(filas, columns=headers)
+            df = df.loc[:, [c != "" for c in df.columns]]
+            return df
+        except Exception:
+            return pd.DataFrame()
+    return pd.DataFrame()
+
+
+def tiene_acceso_cocina(usuario):
+    if usuario in ["Juan Ángel (Admin)", "Nelly Alba (Producción)"]:
+        return True
+    df_perm = obtener_df("Permisos")
+    if not df_perm.empty and "Usuario" in df_perm.columns and "Acceso_Cocina" in df_perm.columns:
+        fila = df_perm[df_perm["Usuario"].astype(str).str.strip() == usuario]
+        if not fila.empty:
+            return str(fila["Acceso_Cocina"].iloc[0]).strip().upper() == "SI"
+    return False
+
+
+def normalizar_texto(texto):
+    s = str(texto).strip().lower()
+    s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+    return s
+
+
+def normalizar_folio(valor):
+    s = str(valor).strip().lstrip("'").lstrip("#").strip()
+    if "e+" in s.lower() or "e-" in s.lower():
+        try:
+            s = str(int(float(s)))
+        except Exception:
+            pass
+    elif s.endswith(".0"):
+        s = s[:-2]
+    return s
+
+
+def parsear_fecha_segura(texto_fecha):
+    if not texto_fecha:
+        return None
+    parte = str(texto_fecha).strip().split(" ")[0]
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%Y/%m/%d", "%m/%d/%Y"):
+        try:
+            return datetime.datetime.strptime(parte, fmt).date()
+        except Exception:
+            pass
+    return None
+
+
+def buscar_columna(df, candidatos):
+    if df.empty:
+        return None
+    mapa = {normalizar_texto(col): col for col in df.columns}
+    for cand in candidatos:
+        nc = normalizar_texto(cand)
+        if nc in mapa:
+            return mapa[nc]
+    for cand in candidatos:
+        nc = normalizar_texto(cand)
+        for k, original in mapa.items():
+            if nc in k:
+                return original
+    return None
+
+
+def limpiar_numero_serie(serie):
+    limpia = (
+        serie.astype(str)
+        .str.replace("$", "", regex=False)
+        .str.replace(",", "", regex=False)
+        .str.strip()
+    )
+    return pd.to_numeric(limpia, errors="coerce").fillna(0.0)
+
+
+def generar_codigo_transferencia():
+    """Genera un concepto corto y compatible con todos los bancos en México (ej. 'roles 482')."""
+    return f"roles {random.randint(100, 999)}"
+
+
+def ejecutar_con_reintento(func, *args, max_intentos=3, **kwargs):
+    """Protege llamadas a Google Sheets contra errores temporales o límites de cuota (429)."""
+    ultimo_error = None
+    for intento in range(max_intentos):
+        try:
+            return func(*args, **kwargs)
+        except Exception as e:
+            ultimo_error = e
+            if intento < max_intentos - 1:
+                time.sleep(0.8 * (intento + 1))
+    raise ultimo_error
+
+
+def ajustar_stock_hoja(sheet_inv, producto, delta, unidad="g", categoria="Insumos", permitir_negativo=False):
+    if not sheet_inv:
+        return 0.0
+    try:
+        celda = ejecutar_con_reintento(sheet_inv.find, producto)
+        actual_raw = ejecutar_con_reintento(sheet_inv.cell, celda.row, 2).value
+        actual = float(str(actual_raw).replace(",", "").strip()) if actual_raw is not None and str(actual_raw).strip() != "" else 0.0
+        nuevo = actual + float(delta)
+        if not permitir_negativo and nuevo < 0:
+            nuevo = 0.0
+        ejecutar_con_reintento(sheet_inv.update_cell, celda.row, 2, round(nuevo, 2))
+        return round(nuevo, 2)
+    except Exception:
+        inicial = float(delta) if permitir_negativo else max(0.0, float(delta))
+        ejecutar_con_reintento(sheet_inv.append_row, [producto, round(inicial, 2), unidad, categoria])
+        return round(inicial, 2)
+
+
+def parsear_sabores_texto(texto_sabores):
+    """
+    Extrae {sabor: cantidad} desde textos como '2 Clásico, 3 Nutella Queso de Bola'
+    o '2x Rol Clásico + 1x Promo (Rol Oreo + Café Vainilla)'.
+    Ordena por longitud descendente para que 'Nutella Queso de Bola' nunca se confunda con 'Nutella'.
+    """
+    conteo = {s: 0 for s in SABORES_MENU}
+    if not texto_sabores or not str(texto_sabores).strip():
+        return conteo
+
+    sabores_ordenados = sorted(SABORES_MENU, key=lambda x: len(normalizar_texto(x)), reverse=True)
+    partes = re.split(r",|\s*\+\s*(?=\d)", str(texto_sabores))
+
+    for parte in partes:
+        p = parte.strip()
+        if not p:
+            continue
+        m = re.search(r"(\d+)", p)
+        if not m:
+            continue
+        qty = int(m.group(1))
+        if qty <= 0:
+            continue
+        p_norm = normalizar_texto(p)
+        for s in sabores_ordenados:
+            s_norm = normalizar_texto(s)
+            s_corto = s_norm.replace("rol ", "", 1).strip()
+            if s_norm in p_norm or (s_corto and s_corto in p_norm):
+                conteo[s] += qty
+                break
+    return conteo
+
+
 def registrar_ledger(
     sheet_gas, producto, costo_total, cantidad, categoria,
     tipo_contable="OPERATIVO_CERO", subcategoria_opex="",
