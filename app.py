@@ -536,6 +536,84 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                     if total_auto <= 0:
                         st.error("Indica al menos 1 rol producido en algún sabor.")
                     else:
+                        with st.spinner("Actualizando bodega por sabor y empaques..."):
+                            for ing, cant_r in RECETA_ROL.items():
+                                ajustar_stock_hoja(sheet_inv, ing, -cant_r, unidad="g", categoria="Insumos")
+                            ajustar_stock_sabores_lote(sheet_inv, sabores_lote_auto)
+                            desc_emp = descontar_empaque_por_roles(sheet_inv, total_auto)
+                            det_auto = ", ".join(
+                                f"{c} {s.replace('Rol ', '')}" for s, c in sabores_lote_auto.items() if c > 0
+                            )
+                            registrar_ledger(
+                                sheet_gas,
+                                f"Lote {PRODUCTO_BASE} (+{total_auto} pzas: {det_auto}) - {st.session_state['user_name']}",
+                                0.0,
+                                total_auto,
+                                "Producción",
+                                tipo_contable="OPERATIVO_CERO",
+                                usuario=st.session_state["user_name"],
+                            )
+                        st.cache_data.clear()
+                        extra_emp = f" | Empaques descontados: {', '.join(desc_emp)}" if desc_emp else ""
+                        st.success(f"✅ +{total_auto} roles sumados a Bodega Central ({det_auto}){extra_emp}.")
+                        st.rerun()
+
+        elif modo_cocina == "Producir Personalizado":
+            with st.form("form_prod_personalizada"):
+                cols_cocina = st.columns(3)
+                cantidades_usadas = {}
+                for i, (ingrediente, gramos_default) in enumerate(RECETA_ROL.items()):
+                    with cols_cocina[i % 3]:
+                        cantidades_usadas[ingrediente] = st.number_input(
+                            f"{ingrediente}",
+                            min_value=0.0,
+                            value=float(gramos_default),
+                            step=5.0,
+                            key=f"pers_{ingrediente}"
+                        )
+                st.divider()
+                st.caption("Indica cuántos roles salieron de cada sabor en esta tanda:")
+                sabores_lote_pers = {}
+                c_pp1, c_pp2 = st.columns(2)
+                for i_pp, sab in enumerate(SABORES_MENU):
+                    val_def_p = RENDIMIENTO_LOTE if i_pp == 0 else 0
+                    with (c_pp1 if i_pp % 2 == 0 else c_pp2):
+                        sabores_lote_pers[sab] = st.number_input(
+                            sab,
+                            min_value=0,
+                            step=1,
+                            value=val_def_p,
+                            key=f"pers_sab_{sab}",
+                        )
+                if st.form_submit_button("🛠️ REGISTRAR PRODUCCIÓN PERSONALIZADA", type="primary"):
+                    piezas_obtenidas = sum(sabores_lote_pers.values())
+                    if piezas_obtenidas <= 0:
+                        st.error("Indica al menos 1 rol obtenido en algún sabor.")
+                    else:
+                        with st.spinner("Actualizando bodega por sabor y empaques..."):
+                            for ing_usado, cant_usada in cantidades_usadas.items():
+                                if cant_usada > 0:
+                                    ajustar_stock_hoja(sheet_inv, ing_usado, -cant_usada, unidad="g", categoria="Insumos")
+                            ajustar_stock_sabores_lote(sheet_inv, sabores_lote_pers)
+                            desc_emp_p = descontar_empaque_por_roles(sheet_inv, piezas_obtenidas)
+                            det_pers = ", ".join(
+                                f"{c} {s.replace('Rol ', '')}" for s, c in sabores_lote_pers.items() if c > 0
+                            )
+                            registrar_ledger(
+                                sheet_gas,
+                                f"Lote Personalizado (+{piezas_obtenidas} pzas: {det_pers}) - {st.session_state['user_name']}",
+                                0.0,
+                                piezas_obtenidas,
+                                "Producción",
+                                tipo_contable="OPERATIVO_CERO",
+                                usuario=st.session_state["user_name"],
+                            )
+                        st.cache_data.clear()
+                        extra_emp_p = f" | Empaques descontados: {', '.join(desc_emp_p)}" if desc_emp_p else ""
+                        st.success(f"✅ Producción registrada (+{piezas_obtenidas} roles: {det_pers}){extra_emp_p}.")
+                        st.rerun()
+
+        else:
             motor_merma_coc = obtener_resumen_motor_costeo()
             tipo_merma = st.radio(
                 "¿Qué se mermó?",
