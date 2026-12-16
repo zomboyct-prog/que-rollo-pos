@@ -278,41 +278,44 @@ def calcular_receta_base(df_receta, catalogo, gramaje_porcion=GRAMAJE_PORCION_DE
 
 def calcular_costos_operativos(cfg, porciones_lote=12):
     """
-    Calcula todos los costos operativos y logística real por rol y por mes,
-    manteniendo estrictamente separada la Gasolina de Surtido de la Gasolina de Reparto.
+    Separa estrictamente bajo enfoque de Costeo Variable (CFO):
+    1. Costos Variables de Producción por rol (SÍ entran al costo unitario):
+       Gas LP por horneada (+ horno eléctrico kWh si aplica) y Mano de Obra directa opcional.
+    2. Bolsa de Gastos Fijos Mensuales (NO entran a la receta; alimentan Punto de Equilibrio y P&L):
+       CFE del negocio, Gasolina de Surtido, Limpieza, Agua/Internet, Renta, Publicidad, Mantenimiento y Depreciación.
+    3. Gasolina de Reparto / Envío Propio (cuenta independiente para evaluar rentabilidad de envíos).
     """
-    roles_mes = max(1.0, cfg.get("roles_mes_estimados", 200.0))
-
-    # 1. Gas LP (Horno)
+    # 1. VARIABLES DE PRODUCCIÓN POR HORNEADA (Solo se gastan si horneas)
     precio_kg_gas = cfg.get("gas_precio_tanque", 420.0) / max(1.0, cfg.get("gas_kg_tanque", 20.0))
     costo_gas_horneada = precio_kg_gas * cfg.get("gas_consumo_kg_hr", 0.45) * (cfg.get("gas_minutos_horneada", 40.0) / 60.0)
     costo_gas_rol = costo_gas_horneada / max(1.0, cfg.get("gas_roles_por_horneada", 12.0))
 
-    # 2. Electricidad (CFE) + opción horno eléctrico kWh
-    cfe_mensual_negocio = (cfg.get("cfe_recibo_bimestral", 1200.0) / 2.0) * (cfg.get("cfe_pct_negocio", 25.0) / 100.0)
-    costo_cfe_rol = cfe_mensual_negocio / roles_mes
     costo_horno_elec_rol = 0.0
     if cfg.get("cfe_usar_horno_electrico", 0.0) >= 0.5:
         costo_horno_elec_rol = (
             cfg.get("cfe_kwh_por_horneada", 1.8) * cfg.get("cfe_precio_kwh", 3.5)
         ) / max(1.0, cfg.get("gas_roles_por_horneada", 12.0))
-    costo_elec_total_rol = costo_cfe_rol + costo_horno_elec_rol
 
-    # 3A. Gasolina de Surtido / Compras (se prorratea en costo del rol)
+    costo_energia_horneo_rol = costo_gas_rol + costo_horno_elec_rol
+
+    # Mano de Obra directa por lote (con interruptor)
+    costo_mo_lote = cfg.get("mo_horas_por_lote", 2.0) * cfg.get("mo_tarifa_hora", 65.0)
+    costo_mo_rol = costo_mo_lote / max(1, int(porciones_lote))
+    incluir_mo = cfg.get("mo_incluir_en_precio", 1.0) >= 0.5
+
+    var_prod_sin_mo_rol = costo_energia_horneo_rol
+    var_prod_con_mo_rol = costo_energia_horneo_rol + costo_mo_rol
+    costo_var_prod_rol = var_prod_con_mo_rol if incluir_mo else var_prod_sin_mo_rol
+
+    # 2. BOLSA DE GASTOS FIJOS MENSUALES (NO se prorratean en la receta -> van a Punto de Equilibrio)
+    cfe_mensual_negocio = (cfg.get("cfe_recibo_bimestral", 1200.0) / 2.0) * (cfg.get("cfe_pct_negocio", 25.0) / 100.0)
+
     rend_km_l = max(1.0, cfg.get("gasolina_rendimiento_km_l", 11.0))
     precio_litro = cfg.get("gasolina_precio_litro", 24.5)
     km_surtido_mes = cfg.get("surtido_vueltas_mes", 4.0) * cfg.get("surtido_km_vuelta", 14.0)
     gasolina_surtido_mes = (km_surtido_mes / rend_km_l) * precio_litro
-    costo_gasolina_surtido_rol = gasolina_surtido_mes / roles_mes
 
-    # 3B. Gasolina de Reparto / Envío Propio (CUENTA SEPARADA, NO entra al mostrador)
-    km_reparto = cfg.get("reparto_km_ida_vuelta", 10.0)
-    costo_viaje_reparto = (km_reparto / rend_km_l) * precio_litro + (km_reparto * cfg.get("reparto_desgaste_por_km", 1.5))
-    tarifa_envio = cfg.get("reparto_tarifa_cobrada", 35.0)
-    resultado_envio_propio = tarifa_envio - costo_viaje_reparto
-
-    # 4. Gastos Fijos e Invisibles mensuales
-    fijos_mes = (
+    fijos_invisibles_mes = (
         cfg.get("fijo_limpieza_papel_mes", 250.0)
         + cfg.get("fijo_agua_internet_mes", 150.0)
         + cfg.get("fijo_renta_mes", 0.0)
@@ -320,35 +323,30 @@ def calcular_costos_operativos(cfg, porciones_lote=12):
         + cfg.get("fijo_mantenimiento_mes", 100.0)
         + cfg.get("fijo_depreciacion_mes", 250.0)
     )
-    costo_fijos_rol = fijos_mes / roles_mes
+    gastos_fijos_totales_mes = cfe_mensual_negocio + gasolina_surtido_mes + fijos_invisibles_mes
 
-    # 5. Mano de Obra / Sueldo Propio (con interruptor)
-    costo_mo_lote = cfg.get("mo_horas_por_lote", 2.0) * cfg.get("mo_tarifa_hora", 65.0)
-    costo_mo_rol = costo_mo_lote / max(1, int(porciones_lote))
-    incluir_mo = cfg.get("mo_incluir_en_precio", 1.0) >= 0.5
-
-    opex_sin_mo_rol = costo_gas_rol + costo_elec_total_rol + costo_gasolina_surtido_rol + costo_fijos_rol
-    opex_con_mo_rol = opex_sin_mo_rol + costo_mo_rol
-    opex_activo_rol = opex_con_mo_rol if incluir_mo else opex_sin_mo_rol
+    # 3. GASOLINA DE REPARTO / ENVÍO PROPIO (Cuenta separada, no se mezcla con mostrador ni fijos)
+    km_reparto = cfg.get("reparto_km_ida_vuelta", 10.0)
+    costo_viaje_reparto = (km_reparto / rend_km_l) * precio_litro + (km_reparto * cfg.get("reparto_desgaste_por_km", 1.5))
+    tarifa_envio = cfg.get("reparto_tarifa_cobrada", 35.0)
+    resultado_envio_propio = tarifa_envio - costo_viaje_reparto
 
     return {
         "costo_gas_horneada": round(costo_gas_horneada, 2),
         "costo_gas_rol": round(costo_gas_rol, 2),
+        "costo_horno_elec_rol": round(costo_horno_elec_rol, 2),
+        "costo_energia_horneo_rol": round(costo_energia_horneo_rol, 2),
+        "costo_mo_rol": round(costo_mo_rol, 2),
+        "incluir_mo": incluir_mo,
+        "costo_var_prod_rol": round(costo_var_prod_rol, 2),
+        "opex_activo_rol": round(costo_var_prod_rol, 2),
         "cfe_mensual_negocio": round(cfe_mensual_negocio, 2),
-        "costo_elec_total_rol": round(costo_elec_total_rol, 2),
         "gasolina_surtido_mes": round(gasolina_surtido_mes, 2),
-        "costo_gasolina_surtido_rol": round(costo_gasolina_surtido_rol, 2),
+        "fijos_mes": round(fijos_invisibles_mes, 2),
+        "gastos_fijos_totales_mes": round(gastos_fijos_totales_mes, 2),
         "costo_viaje_reparto": round(costo_viaje_reparto, 2),
         "tarifa_envio": round(tarifa_envio, 2),
         "resultado_envio_propio": round(resultado_envio_propio, 2),
-        "fijos_mes": round(fijos_mes, 2),
-        "costo_fijos_rol": round(costo_fijos_rol, 2),
-        "costo_mo_rol": round(costo_mo_rol, 2),
-        "incluir_mo": incluir_mo,
-        "opex_sin_mo_rol": round(opex_sin_mo_rol, 2),
-        "opex_con_mo_rol": round(opex_con_mo_rol, 2),
-        "opex_activo_rol": round(opex_activo_rol, 2),
-        "gastos_fijos_totales_mes": round(cfe_mensual_negocio + gasolina_surtido_mes + fijos_mes, 2),
     }
 
 
@@ -395,11 +393,11 @@ def calcular_costeo_empaques(df_empaques, catalogo):
     for item in resultados:
         item["Ahorro vs Individual ($/rol)"] = round(max(0.0, costo_ind - item["Costo x Rol ($)"]), 2)
 
-    return resultados, round(costo_ind, 2)
-
-
-def calcular_carta_sabores(df_carta, res_base, catalogo, costo_empaque_rol, opex_rol, retencion_apps_pct=10.1, usar_conservador=False):
-    """Calcula el costeo completo, margen actual y precios Mostrador / DiDi / Uber por sabor."""
+def calcular_carta_sabores(df_carta, res_base, catalogo, costo_empaque_rol, var_prod_rol, retencion_apps_pct=10.1, usar_conservador=False):
+    """
+    Calcula el Costo Variable Unitario (sin mezclar gastos fijos mensuales),
+    el Margen de Contribución y precios Mostrador / DiDi / Uber por sabor.
+    """
     filas = []
     if df_carta.empty:
         return filas
@@ -443,14 +441,14 @@ def calcular_carta_sabores(df_carta, res_base, catalogo, costo_empaque_rol, opex
         costo_ing_sabor = costo_base + costo_top_con_merma
         cogs_directo = costo_ing_sabor + costo_empaque_rol
         cogs_real_contable = costo_base_real + costo_top_con_merma + costo_empaque_rol
-        costo_total_full = cogs_directo + opex_rol
+        costo_variable_unit = cogs_directo + var_prod_rol
 
-        # Precio sugerido según margen objetivo sobre Costo Total
+        # Precio sugerido según margen de contribución meta sobre Costo Variable
         denom_m = max(0.05, 1.0 - (margen_meta / 100.0))
-        precio_sugerido = costo_total_full / denom_m
+        precio_sugerido = costo_variable_unit / denom_m
 
-        utilidad_most = precio_most - costo_total_full
-        margen_real_pct = (utilidad_most / precio_most * 100.0) if precio_most > 0 else 0.0
+        margen_contrib_most = precio_most - costo_variable_unit
+        margen_contrib_pct = (margen_contrib_most / precio_most * 100.0) if precio_most > 0 else 0.0
 
         # Fórmula inversa exacta para Apps: Precio_App = Precio_Mostrador / (1 - Comision_App%)
         precio_didi = precio_most / max(0.05, 1.0 - (com_didi / 100.0))
@@ -470,13 +468,15 @@ def calcular_carta_sabores(df_carta, res_base, catalogo, costo_empaque_rol, opex
             "Empaque ($)": round(costo_empaque_rol, 2),
             "COGS Directo ($)": round(cogs_directo, 2),
             "COGS Real Contable ($)": round(cogs_real_contable, 2),
-            "OPEX Unit ($)": round(opex_rol, 2),
-            "Costo Total ($)": round(costo_total_full, 2),
+            "Var. Horneo/MO ($)": round(var_prod_rol, 2),
+            "Costo Variable ($)": round(costo_variable_unit, 2),
+            "Costo Total ($)": round(costo_variable_unit, 2),
             "Precio Mostrador ($)": round(precio_most, 2),
             "Margen Meta (%)": round(margen_meta, 1),
             "Precio Sugerido ($)": round(precio_sugerido, 2),
-            "Utilidad Most. ($)": round(utilidad_most, 2),
-            "Margen Actual (%)": round(margen_real_pct, 1),
+            "Margen Contrib. ($)": round(margen_contrib_most, 2),
+            "Utilidad Most. ($)": round(margen_contrib_most, 2),
+            "Margen Actual (%)": round(margen_contrib_pct, 1),
             "Comisión DiDi (%)": com_didi,
             "Precio DiDi ($)": round(precio_didi, 2),
             "Neto DiDi tras Imp. ($)": round(neto_didi, 2),
@@ -615,14 +615,14 @@ def calcular_costo_merma_real(tipo, nombre_item, cantidad, motor):
 
 def _render_resumen_estilo_excel(carta_real, carta_cons, res_base, res_op, costo_emp_ind, cfg):
     """
-    Tarjeta ejecutiva inspirada 1:1 en tu hoja 'Costeo ROLES' del Excel:
-    muestra Costo Total del Lote, Costo por Porción, Gastos, Utilidad Mostrador/DiDi
-    e Inversión Inicial comparando Costo Real vs. Costo Conservador (con recargo).
+    Tarjeta ejecutiva inspirada 1:1 en tu hoja 'Costeo ROLES' del Excel bajo Costeo Variable:
+    - Costo por Porción y por Lote incluyen SOLO costos variables (Ingredientes + Empaque + Gas/Horneo [+ MO opcional]).
+    - Los Gastos Fijos mensuales NO ensucian la receta; se usan para calcular el Punto de Equilibrio.
     """
     if not carta_real:
         return
 
-    st.markdown("#### 📋 Resumen Ejecutivo de Costeo (Vista Rápida Estilo Excel)")
+    st.markdown("#### 📋 Resumen Ejecutivo de Costeo Variable (Vista Rápida Estilo Excel)")
     sabores_disp = [s["Sabor"] for s in carta_real]
     c_sel, c_info = st.columns([1.4, 2.2])
     sabor_vista = c_sel.selectbox("🔍 Selecciona producto/sabor a inspeccionar:", sabores_disp, key="excel_view_sabor")
@@ -635,25 +635,27 @@ def _render_resumen_estilo_excel(carta_real, carta_cons, res_base, res_op, costo
     precio_didi_inv = float(sr["Precio DiDi ($)"])
     precio_didi_ref = round(precio_most * 1.30, 2)
     venta_lote = precio_most * porciones
-    gastos_10_real_lote = round(res_base["costo_lote_real"] * 0.10, 2)
-    gastos_10_cons_lote = round(res_base["costo_lote_cons"] * 0.10, 2)
+    gastos_fijos_mes = float(res_op["gastos_fijos_totales_mes"])
 
-    # Costos por porción y por lote (Ingredientes + Empaque + OPEX/Gastos)
-    costo_porcion_real = float(sr["Costo Total ($)"])
-    costo_porcion_cons = float(sc["Costo Total ($)"])
+    # Costos variables por porción y por lote (sin gastos fijos mensuales)
+    costo_porcion_real = float(sr["Costo Variable ($)"])
+    costo_porcion_cons = float(sc["Costo Variable ($)"])
     costo_lote_real_full = round(costo_porcion_real * porciones, 2)
     costo_lote_cons_full = round(costo_porcion_cons * porciones, 2)
 
-    util_porcion_real = round(precio_most - costo_porcion_real, 2)
-    util_porcion_cons = round(precio_most - costo_porcion_cons, 2)
-    margen_real_pct = (util_porcion_real / precio_most * 100.0) if precio_most > 0 else 0.0
-    margen_cons_pct = (util_porcion_cons / precio_most * 100.0) if precio_most > 0 else 0.0
+    mc_porcion_real = round(precio_most - costo_porcion_real, 2)
+    mc_porcion_cons = round(precio_most - costo_porcion_cons, 2)
+    margen_real_pct = (mc_porcion_real / precio_most * 100.0) if precio_most > 0 else 0.0
+    margen_cons_pct = (mc_porcion_cons / precio_most * 100.0) if precio_most > 0 else 0.0
 
-    util_didi_real = round(float(sr["Neto DiDi tras Imp. ($)"]) - costo_porcion_real, 2)
-    util_didi_cons = round(float(sc["Neto DiDi tras Imp. ($)"]) - costo_porcion_cons, 2)
+    mc_didi_real = round(float(sr["Neto DiDi tras Imp. ($)"]) - costo_porcion_real, 2)
+    mc_didi_cons = round(float(sc["Neto DiDi tras Imp. ($)"]) - costo_porcion_cons, 2)
 
-    util_lote_real = round(venta_lote - costo_lote_real_full, 2)
-    util_lote_cons = round(venta_lote - costo_lote_cons_full, 2)
+    mc_lote_real = round(venta_lote - costo_lote_real_full, 2)
+    mc_lote_cons = round(venta_lote - costo_lote_cons_full, 2)
+
+    pe_roles_real = math.ceil(gastos_fijos_mes / mc_porcion_real) if mc_porcion_real > 0 else 0
+    pe_roles_cons = math.ceil(gastos_fijos_mes / mc_porcion_cons) if mc_porcion_cons > 0 else 0
 
     with c_info:
         st.caption(
@@ -664,49 +666,49 @@ def _render_resumen_estilo_excel(carta_real, carta_cons, res_base, res_op, costo
 
     # Fila 1 de tarjetas grandes (Los números que siempre consultas primero)
     e1, e2, e3, e4, e5 = st.columns(5)
-    e1.metric("🥐 Costo x Porción (Real)", f"${costo_porcion_real:,.2f}", delta=f"Con recargo: ${costo_porcion_cons:,.2f}", delta_color="off")
-    e2.metric("💵 Utilidad x Porción (Real)", f"${util_porcion_real:,.2f}", delta=f"Margen {margen_real_pct:.1f}%", delta_color="off")
-    e3.metric("🛡️ Utilidad x Porción (Recargo)", f"${util_porcion_cons:,.2f}", delta=f"Margen {margen_cons_pct:.1f}%", delta_color="off")
-    e4.metric("📦 Venta Lote (12 pzas)", f"${venta_lote:,.2f}", delta=f"Utilidad lote real: ${util_lote_real:,.2f}", delta_color="off")
+    e1.metric("🥐 Costo Variable x Rol (Real)", f"${costo_porcion_real:,.2f}", delta=f"Con recargo: ${costo_porcion_cons:,.2f}", delta_color="off")
+    e2.metric("💵 Margen Contrib. (Real)", f"${mc_porcion_real:,.2f}", delta=f"{margen_real_pct:.1f}% libre p/ fijos y ganancia", delta_color="off")
+    e3.metric("🛡️ Margen Contrib. (Recargo)", f"${mc_porcion_cons:,.2f}", delta=f"{margen_cons_pct:.1f}% con colchón", delta_color="off")
+    e4.metric("⚖️ Punto de Equilibrio", f"{pe_roles_real} roles/mes", delta=f"Cubre ${gastos_fijos_mes:,.0f} de fijos", delta_color="off")
     e5.metric("🛒 Inversión Inicial Paquetes", f"${res_base['inversion_paquetes_unicos']:,.2f}", delta="Paquetes únicos s/duplicar", delta_color="off")
 
-    # Tabla comparativa exacta estilo encabezado Excel
+    # Tabla comparativa exacta estilo encabezado Excel (sin contaminar receta con fijos)
     tabla_excel = pd.DataFrame([
         {
-            "Concepto (Estilo Excel)": "Costo Total del Lote (Insumos + Empaque + OPEX)",
+            "Concepto (Costeo Variable)": "Costo Variable del Lote (Insumos + Empaque + Horneo/MO)",
             "Escenario Conservador (c/ Recargo)": f"${costo_lote_cons_full:,.2f}",
             "Escenario Real (Contable)": f"${costo_lote_real_full:,.2f}",
-            "Referencia / Nota": f"{porciones} porciones de {cfg.get('gramaje_porcion_g', 125):g} g",
+            "Referencia / Nota": f"{porciones} porciones de {cfg.get('gramaje_porcion_g', 125):g} g (NO incluye fijos)",
         },
         {
-            "Concepto (Estilo Excel)": "Costo por Porción (1 Rol completo)",
+            "Concepto (Costeo Variable)": "Costo Variable por Porción (1 Rol)",
             "Escenario Conservador (c/ Recargo)": f"${costo_porcion_cons:,.2f}",
             "Escenario Real (Contable)": f"${costo_porcion_real:,.2f}",
-            "Referencia / Nota": f"Base ${sr['Costo Base ($)']} + Top ${sr['Costo Toppings ($)']} + Emp ${costo_emp_ind} + OPEX ${res_op['opex_activo_rol']}",
+            "Referencia / Nota": f"Base ${sr['Costo Base ($)']} + Top ${sr['Costo Toppings ($)']} + Emp ${costo_emp_ind} + Horneo/MO ${res_op['costo_var_prod_rol']}",
         },
         {
-            "Concepto (Estilo Excel)": "Gastos Indirectos / Referencia 10% del costo",
-            "Escenario Conservador (c/ Recargo)": f"${gastos_10_cons_lote:,.2f} / lote",
-            "Escenario Real (Contable)": f"${gastos_10_real_lote:,.2f} / lote",
-            "Referencia / Nota": f"OPEX real configurado: ${res_op['opex_activo_rol'] * porciones:,.2f} / lote",
-        },
-        {
-            "Concepto (Estilo Excel)": "Utilidad por Porción — Mostrador",
-            "Escenario Conservador (c/ Recargo)": f"${util_porcion_cons:,.2f} ({margen_cons_pct:.1f}%)",
-            "Escenario Real (Contable)": f"${util_porcion_real:,.2f} ({margen_real_pct:.1f}%)",
+            "Concepto (Costeo Variable)": "Margen de Contribución — Mostrador (x Rol)",
+            "Escenario Conservador (c/ Recargo)": f"${mc_porcion_cons:,.2f} ({margen_cons_pct:.1f}%)",
+            "Escenario Real (Contable)": f"${mc_porcion_real:,.2f} ({margen_real_pct:.1f}%)",
             "Referencia / Nota": f"A precio mostrador ${precio_most:,.2f}",
         },
         {
-            "Concepto (Estilo Excel)": "Utilidad por Porción — DiDi (Neto tras comisión e imp.)",
-            "Escenario Conservador (c/ Recargo)": f"${util_didi_cons:,.2f}",
-            "Escenario Real (Contable)": f"${util_didi_real:,.2f}",
+            "Concepto (Costeo Variable)": "Margen de Contribución — DiDi (Neto tras comisión e imp.)",
+            "Escenario Conservador (c/ Recargo)": f"${mc_didi_cons:,.2f}",
+            "Escenario Real (Contable)": f"${mc_didi_real:,.2f}",
             "Referencia / Nota": f"Vendiendo en DiDi a ${precio_didi_inv:,.2f}",
         },
         {
-            "Concepto (Estilo Excel)": "Utilidad Neta del Lote Completo",
-            "Escenario Conservador (c/ Recargo)": f"${util_lote_cons:,.2f}",
-            "Escenario Real (Contable)": f"${util_lote_real:,.2f}",
-            "Referencia / Nota": f"Ingresos lote: ${venta_lote:,.2f}",
+            "Concepto (Costeo Variable)": "Margen de Contribución del Lote Completo (12 pzas)",
+            "Escenario Conservador (c/ Recargo)": f"${mc_lote_cons:,.2f}",
+            "Escenario Real (Contable)": f"${mc_lote_real:,.2f}",
+            "Referencia / Nota": f"Ingresos del lote: ${venta_lote:,.2f}",
+        },
+        {
+            "Concepto (Costeo Variable)": "Punto de Equilibrio (Roles necesarios para cubrir fijos)",
+            "Escenario Conservador (c/ Recargo)": f"{pe_roles_cons} roles/mes",
+            "Escenario Real (Contable)": f"{pe_roles_real} roles/mes",
+            "Referencia / Nota": f"Bolsa de Gastos Fijos: ${gastos_fijos_mes:,.2f}/mes",
         },
     ])
     st.dataframe(tabla_excel, use_container_width=True, hide_index=True)
@@ -783,7 +785,12 @@ def render_tab_costeo(ctx):
 
     # --- KPIs EJECUTIVOS SUPERIORES ---
     k1, k2, k3, k4 = st.columns(4)
-    costo_base_mostrar = res_base["costo_rol_cons_con_f"] if usar_cons else res_base["costo_rol_real_con_f"]
+    mc_prom_carta = (
+        sum(s["Margen Contrib. ($)"] for s in carta_real if s["Activo"]) / max(1, len([s for s in carta_real if s["Activo"]]))
+        if carta_real else 0.0
+    )
+    pe_prom_mes = math.ceil(res_op["gastos_fijos_totales_mes"] / mc_prom_carta) if mc_prom_carta > 0 else 0
+
     k1.metric(
         "🥐 Rol Base (Real / Lote)",
         f"${res_base['costo_rol_real_con_f']:,.2f}",
@@ -796,11 +803,16 @@ def render_tab_costeo(ctx):
         delta=f"Peso lote: {res_base['peso_total_g']:,.0f} g",
         delta_color="off",
     )
-    k3.metric("📦 Empaque Individual", f"${costo_emp_ind:,.2f}", delta="Caja + Etiqueta", delta_color="off")
+    k3.metric(
+        "🔥 Var. Horneo + Empaque",
+        f"${(costo_emp_ind + res_op['costo_var_prod_rol']):,.2f}",
+        delta=f"Emp ${costo_emp_ind:.2f} + Horneo/MO ${res_op['costo_var_prod_rol']:.2f}",
+        delta_color="off",
+    )
     k4.metric(
-        "⚙️ OPEX Unitario",
-        f"${res_op['opex_activo_rol']:,.2f}",
-        delta="Con sueldo propio" if res_op["incluir_mo"] else "Sin sueldo propio",
+        "🏢 Gastos Fijos del Mes",
+        f"${res_op['gastos_fijos_totales_mes']:,.2f}",
+        delta=f"Equilibrio prom.: {pe_prom_mes} roles/mes",
         delta_color="off",
     )
 
@@ -828,7 +840,7 @@ def render_tab_costeo(ctx):
         "🥐 2. Receta Base (Sub-recetas)",
         "✨ 3. Carta de Sabores y Toppings",
         "📦 4. Empaques y Combos",
-        "⚙️ 5. Costos Operativos y Precios",
+        "⚖️ 5. Fijos, Punto de Equilibrio y Precios",
     ])
 
     # ==========================================================
@@ -985,13 +997,13 @@ def render_tab_costeo(ctx):
     with subtabs[2]:
         st.markdown("#### ✨ Carta Modular de 10 Sabores (Sin Duplicar la Receta Base)")
         st.caption(
-            "Fórmula: `Costo_Sabor = Rol_Base(usa_frosting) + SUM(Topping × Costo_Unit) × (1 + Merma_Topping%) + Empaque`"
+            "Fórmula Variable (sin fijos mensuales): `Costo_Variable = Rol_Base(usa_frosting) + Toppings(c/merma) + Empaque + Gas/Horneo (+ MO opcional)`"
         )
         if carta_calc:
             cols_ver = [
                 "Sabor", "Usa_Frosting", "Toppings", "Costo Base ($)",
-                "Costo Toppings ($)", "Empaque ($)", "COGS Directo ($)",
-                "Costo Total ($)", "Precio Mostrador ($)", "Utilidad Most. ($)", "Margen Actual (%)",
+                "Costo Toppings ($)", "Empaque ($)", "Var. Horneo/MO ($)",
+                "Costo Variable ($)", "Precio Mostrador ($)", "Margen Contrib. ($)", "Margen Actual (%)",
             ]
             st.dataframe(pd.DataFrame(carta_calc)[cols_ver], use_container_width=True, hide_index=True)
 
@@ -1082,73 +1094,73 @@ def render_tab_costeo(ctx):
                 st.rerun()
 
     # ==========================================================
-    # SUB-TAB 4: EMPAQUES DINÁMICOS (INDIVIDUAL VS COMBOS)
+    # SUB-TAB 5: GASTOS FIJOS, PUNTO DE EQUILIBRIO Y PRECIOS
     # ==========================================================
-    with subtabs[3]:
-        st.markdown("#### 📦 Empaques Dinámicos (Individual Hoy, Listo para Cajas de 4 y 6)")
-        st.caption(
-            "Actualmente **Individual** está activo (`Domo $5.57 + Etiqueta $1.40 = $6.97`). "
-            "Cuando lancen Cajas de 4 o 6 roles, agrega la caja al catálogo de Insumos/Desechables, actívala aquí y el POS reflejará automáticamente el ahorro de margen."
+    with subtabs[4]:
+        st.markdown("#### ⚖️ Separación Contable: Variables de Horneo vs. Gastos Fijos y Punto de Equilibrio")
+        st.info(
+            "💡 **Regla de Oro CFO aplicada:** Los **Gastos Fijos mensuales** (CFE, Gasolina de Surtido, Limpieza, Renta, Publicidad, Depreciación) "
+            "**NO** se meten dentro del costo de la receta porque tus ventas cambian cada mes. En su lugar, forman tu **Bolsa de Gastos Fijos** "
+            "para calcular cuántos roles necesitas vender al mes para salir tablas (**Punto de Equilibrio**)."
         )
-        if res_emp_lista:
-            df_emp_show = pd.DataFrame([
-                {
-                    "Presentación": e["Tipo_Empaque"],
-                    "Activo": "✅ SÍ" if e["Activo"] else "⏸️ Pausado",
-                    "Roles": e["Roles"],
-                    "Componentes": e["Detalle"],
-                    "Costo Empaque ($)": e["Costo Empaque ($)"],
-                    "Costo x Rol ($)": e["Costo x Rol ($)"],
-                    "Ahorro vs Ind. ($/rol)": e["Ahorro vs Individual ($/rol)"],
-                }
-                for e in res_emp_lista
-            ])
-            st.dataframe(df_emp_show, use_container_width=True, hide_index=True)
 
-        with st.expander("✏️ Configurar o activar presentaciones de Empaque (Individual / Caja_4 / Caja_6)"):
-            empaques_disponibles = sorted([
-                d["nombre"] for d in catalogo.values()
-                if normalizar_texto(d["categoria"]) == "desechables"
-            ])
-            tipos_e = [e["Tipo_Empaque"] for e in res_emp_lista]
-            if tipos_e:
-                emp_sel = st.selectbox("Presentación a editar:", tipos_e, key="cfo_sel_emp")
-                cur_e = next(e for e in res_emp_lista if e["Tipo_Empaque"] == emp_sel)
-                ce1, ce2, ce3 = st.columns([2, 1, 1])
-                e_desc = ce1.text_input("Descripción", value=cur_e["Descripcion"], key=f"ed_desc_{emp_sel}")
-                e_roles = ce2.number_input("Roles por empaque", min_value=1, step=1, value=int(cur_e["Roles"]), key=f"ed_rol_{emp_sel}")
-                e_act = ce3.checkbox("Activa", value=cur_e["Activo"], key=f"ed_act_{emp_sel}")
+        # BLOQUE A: VARIABLES DE HORNEO Y MANO DE OBRA (SÍ ENTRAN AL COSTO UNITARIO)
+        st.markdown("##### 🔥 A. Costos Variables por Horneada (Sí entran al Costo Variable de cada rol)")
+        v1, v2, v3 = st.columns(3)
+        v1.metric("🔥 Gas LP / rol", f"${res_op['costo_gas_rol']:,.2f}", delta=f"${res_op['costo_gas_horneada']:,.2f} por horneada", delta_color="off")
+        v2.metric("👩‍🍳 Mano de Obra / rol", f"${res_op['costo_mo_rol']:,.2f}", delta="ACTIVO en receta" if res_op["incluir_mo"] else "APAGADO (solo referencia)", delta_color="off")
+        v3.metric("⚡ Total Var. Producción / rol", f"${res_op['costo_var_prod_rol']:,.2f}", delta="No depende de cuánto vendas al mes", delta_color="off")
 
-                df_ei = pd.DataFrame(cur_e["Insumos_Lista"]) if cur_e["Insumos_Lista"] else pd.DataFrame(columns=["insumo", "cantidad"])
-                edited_ei = st.data_editor(
-                    df_ei,
-                    num_rows="dynamic",
-                    use_container_width=True,
-                    column_config={
-                        "insumo": st.column_config.SelectboxColumn("Artículo Desechable", options=empaques_disponibles or ["Domo para rol", "Etiqueta Qué Rollo"], required=True),
-                        "cantidad": st.column_config.NumberColumn("Piezas usadas", min_value=0.0, step=1.0, required=True),
-                    },
-                    key=f"ed_emp_ins_{emp_sel}",
-                )
-                if st.button(f"💾 GUARDAR EMPAQUE {emp_sel}", type="primary"):
-                    nueva_lista_e = []
-                    for _, re_i in edited_ei.iterrows():
-                        ni = str(re_i.get("insumo", "")).strip()
-                        qi = _to_float(re_i.get("cantidad", 0.0))
-                        if ni and qi > 0:
-                            nueva_lista_e.append({"insumo": ni, "cantidad": qi})
-                    filas_e_out = []
-                    for e_it in res_emp_lista:
-                        if e_it["Tipo_Empaque"] == emp_sel:
-                            filas_e_out.append([emp_sel, e_desc, int(e_roles), "SI" if e_act else "NO", json.dumps(nueva_lista_e, ensure_ascii=False)])
-                        else:
-                            filas_e_out.append([e_it["Tipo_Empaque"], e_it["Descripcion"], int(e_it["Roles"]), "SI" if e_it["Activo"] else "NO", json.dumps(e_it["Insumos_Lista"], ensure_ascii=False)])
-                    reemplazar_hoja_completa(
-                        sheet_empaques,
-                        ["Tipo_Empaque", "Descripcion", "Roles_Por_Empaque", "Activo", "Insumos_JSON"],
-                        filas_e_out,
-                    )
-                    st.cache_data.clear()
+        # BLOQUE B: BOLSA DE GASTOS FIJOS MENSUALES -> PUNTO DE EQUILIBRIO
+        st.markdown("##### 🏢 B. Bolsa de Gastos Fijos Mensuales (NO entran a la receta → Punto de Equilibrio)")
+        f1, f2, f3, f4 = st.columns(4)
+        f1.metric("⚡ CFE Negocio / mes", f"${res_op['cfe_mensual_negocio']:,.2f}")
+        f2.metric("⛽ Gasolina Surtido / mes", f"${res_op['gasolina_surtido_mes']:,.2f}")
+        f3.metric("🧹 Fijos Invisibles / mes", f"${res_op['fijos_mes']:,.2f}")
+        f4.metric("🏢 TOTAL FIJOS / MES", f"${res_op['gastos_fijos_totales_mes']:,.2f}")
+
+        # Calculadora interactiva de Punto de Equilibrio
+        activos_carta = [s for s in carta_real if s["Activo"]]
+        mc_prom_real = (
+            sum(s["Margen Contrib. ($)"] for s in activos_carta) / max(1, len(activos_carta))
+            if activos_carta else 0.0
+        )
+        precio_prom_real = (
+            sum(s["Precio Mostrador ($)"] for s in activos_carta) / max(1, len(activos_carta))
+            if activos_carta else 55.0
+        )
+        pe_roles_mes = math.ceil(res_op["gastos_fijos_totales_mes"] / mc_prom_real) if mc_prom_real > 0 else 0
+        pe_venta_mes = pe_roles_mes * precio_prom_real
+        pe_roles_dia_20 = math.ceil(pe_roles_mes / 20.0) if pe_roles_mes > 0 else 0
+        pe_lotes_mes = round(pe_roles_mes / max(1, res_base["porciones_vendibles"]), 1)
+
+        pe1, pe2, pe3, pe4 = st.columns(4)
+        pe1.metric("💵 Margen Contrib. Prom.", f"${mc_prom_real:,.2f}/rol", delta="Promedio de tu carta activa", delta_color="off")
+        pe2.metric("🎯 Equilibrio Mensual", f"{pe_roles_mes} roles/mes", delta=f"~{pe_lotes_mes} lotes al mes", delta_color="off")
+        pe3.metric("📅 Equilibrio Diario (20 días)", f"{pe_roles_dia_20} roles/día", delta="Vendiendo 20 días escolares/mes", delta_color="off")
+        pe4.metric("💰 Ventas de Equilibrio", f"${pe_venta_mes:,.2f}/mes", delta="Del rol siguiente todo es ganancia", delta_color="off")
+
+        # BLOQUE C: SEMÁFORO INDEPENDIENTE DE REPARTO PROPIO
+        if res_op["resultado_envio_propio"] >= 0:
+            st.success(
+                f"🛵 **Logística de Reparto Propio (Cuenta Separada):** Costo real por viaje (gasolina + desgaste) = "
+                f"**${res_op['costo_viaje_reparto']:,.2f}** vs. Tarifa cobrada **${res_op['tarifa_envio']:,.2f}** "
+                f"→ Margen por envío: **+${res_op['resultado_envio_propio']:,.2f}**"
+            )
+        else:
+            st.error(
+                f"🚨 **Alerta Reparto Propio (Subsidio de Envío):** Cada viaje te cuesta **${res_op['costo_viaje_reparto']:,.2f}** "
+                f"pero cobras **${res_op['tarifa_envio']:,.2f}** → Estás perdiendo **${abs(res_op['resultado_envio_propio']):,.2f}** por envío."
+            )
+
+        with st.expander("🎛️ Editar Parámetros de Gas LP, CFE, Gasolina (Surtido vs Reparto), Fijos y Sueldo Propio"):
+            with st.form("form_cfg_costos_op"):
+                st.markdown("**1. Receta, Porción y Sueldo Propio (Variables)**")
+                g1, g2, g3, g4 = st.columns(4)
+                n_gramaje = g1.number_input("Gramaje x porción (g)", min_value=50.0, step=5.0, value=float(cfg["gramaje_porcion_g"]))
+                n_roles_mes = g2.number_input("Meta de ventas (roles/mes, solo ref.)", min_value=12.0, step=12.0, value=float(cfg["roles_mes_estimados"]))
+                n_merma_alt = g3.number_input("% Merma conservadora alt.", min_value=0.0, step=1.0, value=float(cfg["merma_conservadora_pct"]))
+                n_inc_mo = g4.checkbox("👩‍🍳 Incluir Sueldo Propio en Costo Variable", value=cfg["mo_incluir_en_precio"] >= 0.5)
                     st.success(f"✅ Regla de empaque '{emp_sel}' guardada.")
                     st.rerun()
 
@@ -1285,12 +1297,13 @@ def render_tab_costeo(ctx):
         st.markdown("#### 🏷️ Calculadora de Precios por Canal (Mostrador vs. DiDi Food / Uber Eats)")
         st.caption(
             f"Fórmula inversa de Apps: `Precio_App = Precio_Mostrador / (1 - Comision_App%)` "
-            f"(con retención estimada de impuestos digitales del **{cfg.get('apps_retencion_impuestos_pct', 10.1):.1f}%**)."
+            f"(con retención estimada de impuestos digitales del **{cfg.get('apps_retencion_impuestos_pct', 10.1):.1f}%**). "
+            f"Todos los márgenes mostrados son **Margen de Contribución** (sobre Costo Variable, sin distorsión de gastos fijos)."
         )
         if carta_calc:
             cols_precios = [
-                "Sabor", "Costo Total ($)", "Precio Sugerido ($)",
-                "Precio Mostrador ($)", "Utilidad Most. ($)", "Margen Actual (%)",
+                "Sabor", "Costo Variable ($)", "Precio Sugerido ($)",
+                "Precio Mostrador ($)", "Margen Contrib. ($)", "Margen Actual (%)",
                 "Precio DiDi ($)", "Neto DiDi tras Imp. ($)",
                 "Precio Uber ($)", "Neto Uber tras Imp. ($)",
             ]
