@@ -393,6 +393,9 @@ def calcular_costeo_empaques(df_empaques, catalogo):
     for item in resultados:
         item["Ahorro vs Individual ($/rol)"] = round(max(0.0, costo_ind - item["Costo x Rol ($)"]), 2)
 
+    return resultados, round(costo_ind, 2)
+
+
 def calcular_carta_sabores(df_carta, res_base, catalogo, costo_empaque_rol, var_prod_rol, retencion_apps_pct=10.1, usar_conservador=False):
     """
     Calcula el Costo Variable Unitario (sin mezclar gastos fijos mensuales),
@@ -1094,6 +1097,82 @@ def render_tab_costeo(ctx):
                 st.rerun()
 
     # ==========================================================
+    # SUB-TAB 4: EMPAQUES DINÁMICOS (INDIVIDUAL VS COMBOS)
+    # ==========================================================
+    with subtabs[3]:
+        st.markdown("#### 📦 Reglas de Empaque (Individual vs. Cajas / Combos)")
+        st.caption(
+            "Hoy solo **Individual** está activo (Domo + Etiqueta = $6.97). Cuando lancen **Caja de 4** o **Caja de 6**, "
+            "actívala aquí y asigna la caja + 1 etiqueta para reflejar el ahorro real en margen."
+        )
+        if res_emp_lista:
+            cols_emp_ver = [
+                "Tipo_Empaque", "Descripcion", "Roles", "Activo",
+                "Detalle", "Costo Empaque ($)", "Costo x Rol ($)", "Ahorro vs Individual ($/rol)",
+            ]
+            st.dataframe(pd.DataFrame(res_emp_lista)[cols_emp_ver], use_container_width=True, hide_index=True)
+
+            tipos_emp = [e["Tipo_Empaque"] for e in res_emp_lista]
+            emp_sel = st.selectbox("Editar regla de empaque:", tipos_emp, key="cfo_sel_emp_ed")
+            cur_emp = next(e for e in res_emp_lista if e["Tipo_Empaque"] == emp_sel)
+
+            ins_desechables = sorted([
+                d["nombre"] for d in catalogo.values()
+                if normalizar_texto(d["categoria"]) in ["desechables", "insumos"]
+            ])
+
+            e_c1, e_c2, e_c3 = st.columns([1.8, 1, 1])
+            e_desc = e_c1.text_input("Descripción", value=cur_emp["Descripcion"], key=f"ed_emp_desc_{emp_sel}")
+            e_roles = e_c2.number_input("Roles por empaque", min_value=1, step=1, value=int(cur_emp["Roles"]), key=f"ed_emp_rol_{emp_sel}")
+            e_act = e_c3.checkbox("Activo en POS", value=bool(cur_emp["Activo"]), key=f"ed_emp_act_{emp_sel}")
+
+            df_emp_ins = pd.DataFrame(cur_emp["Insumos_Lista"]) if cur_emp["Insumos_Lista"] else pd.DataFrame(columns=["insumo", "cantidad"])
+            if not df_emp_ins.empty:
+                df_emp_ins["cantidad"] = df_emp_ins["cantidad"].apply(_to_float)
+
+            edited_emp_ins = st.data_editor(
+                df_emp_ins,
+                num_rows="dynamic",
+                use_container_width=True,
+                column_config={
+                    "insumo": st.column_config.SelectboxColumn("Artículo de Empaque", options=ins_desechables, required=True),
+                    "cantidad": st.column_config.NumberColumn("Cantidad por Empaque", min_value=0.0, step=1.0, required=True),
+                },
+                key=f"ed_emp_tbl_{emp_sel}",
+            )
+
+            if st.button(f"💾 GUARDAR EMPAQUE {emp_sel.upper()}", type="primary", use_container_width=True):
+                nuevos_ins_emp = []
+                for _, re_i in edited_emp_ins.iterrows():
+                    ni = str(re_i.get("insumo", "")).strip()
+                    qi = _to_float(re_i.get("cantidad", 0.0))
+                    if ni and qi > 0:
+                        nuevos_ins_emp.append({"insumo": ni, "cantidad": qi})
+
+                filas_emp_out = []
+                for e_it in res_emp_lista:
+                    if e_it["Tipo_Empaque"] == emp_sel:
+                        filas_emp_out.append([
+                            emp_sel, e_desc.strip(), int(e_roles),
+                            "SI" if e_act else "NO",
+                            json.dumps(nuevos_ins_emp, ensure_ascii=False),
+                        ])
+                    else:
+                        filas_emp_out.append([
+                            e_it["Tipo_Empaque"], e_it["Descripcion"], int(e_it["Roles"]),
+                            "SI" if e_it["Activo"] else "NO",
+                            json.dumps(e_it["Insumos_Lista"], ensure_ascii=False),
+                        ])
+                reemplazar_hoja_completa(
+                    sheet_empaques,
+                    ["Tipo_Empaque", "Descripcion", "Roles_Por_Empaque", "Activo", "Insumos_JSON"],
+                    filas_emp_out,
+                )
+                st.cache_data.clear()
+                st.success(f"✅ Regla de empaque '{emp_sel}' guardada.")
+                st.rerun()
+
+    # ==========================================================
     # SUB-TAB 5: GASTOS FIJOS, PUNTO DE EQUILIBRIO Y PRECIOS
     # ==========================================================
     with subtabs[4]:
@@ -1161,50 +1240,13 @@ def render_tab_costeo(ctx):
                 n_roles_mes = g2.number_input("Meta de ventas (roles/mes, solo ref.)", min_value=12.0, step=12.0, value=float(cfg["roles_mes_estimados"]))
                 n_merma_alt = g3.number_input("% Merma conservadora alt.", min_value=0.0, step=1.0, value=float(cfg["merma_conservadora_pct"]))
                 n_inc_mo = g4.checkbox("👩‍🍳 Incluir Sueldo Propio en Costo Variable", value=cfg["mo_incluir_en_precio"] >= 0.5)
-                    st.success(f"✅ Regla de empaque '{emp_sel}' guardada.")
-                    st.rerun()
-
-    # ==========================================================
-    # SUB-TAB 5: CENTRO DE COSTOS OPERATIVOS + CALCULADORA PRECIOS
-    # ==========================================================
-    with subtabs[4]:
-        st.markdown("#### ⚙️ Centro de Costos Operativos y Logística Real")
-
-        op1, op2, op3, op4, op5 = st.columns(5)
-        op1.metric("🔥 Gas LP / rol", f"${res_op['costo_gas_rol']:,.2f}", delta=f"${res_op['costo_gas_horneada']:,.2f}/horneada", delta_color="off")
-        op2.metric("⚡ CFE / rol", f"${res_op['costo_elec_total_rol']:,.2f}", delta=f"${res_op['cfe_mensual_negocio']:,.0f}/mes", delta_color="off")
-        op3.metric("⛽ Gasolina Surtido / rol", f"${res_op['costo_gasolina_surtido_rol']:,.2f}", delta=f"${res_op['gasolina_surtido_mes']:,.0f}/mes", delta_color="off")
-        op4.metric("🧹 Fijos Invisibles / rol", f"${res_op['costo_fijos_rol']:,.2f}", delta=f"${res_op['fijos_mes']:,.0f}/mes", delta_color="off")
-        op5.metric("👩‍🍳 Mano de Obra / rol", f"${res_op['costo_mo_rol']:,.2f}", delta="ACTIVO" if res_op["incluir_mo"] else "APAGADO", delta_color="off")
-
-        # Semáforo independiente de Reparto Propio (NO mezclado en mostrador)
-        if res_op["resultado_envio_propio"] >= 0:
-            st.success(
-                f"🛵 **Logística de Reparto Propio (Cuenta Separada):** Costo real por viaje (gasolina + desgaste) = "
-                f"**${res_op['costo_viaje_reparto']:,.2f}** vs. Tarifa cobrada **${res_op['tarifa_envio']:,.2f}** "
-                f"→ Margen por envío: **+${res_op['resultado_envio_propio']:,.2f}**"
-            )
-        else:
-            st.error(
-                f"🚨 **Alerta Reparto Propio (Subsidio de Envío):** Cada viaje te cuesta **${res_op['costo_viaje_reparto']:,.2f}** "
-                f"pero cobras **${res_op['tarifa_envio']:,.2f}** → Estás perdiendo **${abs(res_op['resultado_envio_propio']):,.2f}** por envío."
-            )
-
-        with st.expander("🎛️ Editar Parámetros de Gas LP, CFE, Gasolina (Surtido vs Reparto), Fijos y Sueldo Propio"):
-            with st.form("form_cfg_costos_op"):
-                st.markdown("**1. Producción, Porción y Sueldo Propio**")
-                g1, g2, g3, g4 = st.columns(4)
-                n_gramaje = g1.number_input("Gramaje x porción (g)", min_value=50.0, step=5.0, value=float(cfg["gramaje_porcion_g"]))
-                n_roles_mes = g2.number_input("Producción estimada (roles/mes)", min_value=12.0, step=12.0, value=float(cfg["roles_mes_estimados"]))
-                n_merma_alt = g3.number_input("% Merma conservadora alt.", min_value=0.0, step=1.0, value=float(cfg["merma_conservadora_pct"]))
-                n_inc_mo = g4.checkbox("👩‍🍳 Incluir Sueldo Propio en costos", value=cfg["mo_incluir_en_precio"] >= 0.5)
 
                 m1, m2 = st.columns(2)
                 n_mo_hrs = m1.number_input("Horas efectivas por lote (12 roles)", min_value=0.0, step=0.25, value=float(cfg["mo_horas_por_lote"]))
                 n_mo_tar = m2.number_input("Tarifa por hora ($/hr)", min_value=0.0, step=5.0, value=float(cfg["mo_tarifa_hora"]))
 
                 st.divider()
-                st.markdown("**2. Gas LP (Horno) y Electricidad (CFE)**")
+                st.markdown("**2. Gas LP (Variable por horneada) y Electricidad (CFE fija del negocio)**")
                 gl1, gl2, gl3, gl4, gl5 = st.columns(5)
                 n_gas_p = gl1.number_input("Precio Tanque Gas ($)", min_value=0.0, step=10.0, value=float(cfg["gas_precio_tanque"]))
                 n_gas_kg = gl2.number_input("Kg por Tanque", min_value=1.0, step=1.0, value=float(cfg["gas_kg_tanque"]))
@@ -1220,7 +1262,7 @@ def render_tab_costeo(ctx):
                 n_cfe_pkwh = cf5.number_input("Precio $/kWh", min_value=0.0, step=0.5, value=float(cfg["cfe_precio_kwh"]))
 
                 st.divider()
-                st.markdown("**3. Gasolina Separada: Surtido (OPEX) vs. Reparto Propio (Cuenta Independiente)**")
+                st.markdown("**3. Gasolina Separada: Surtido (Fijo Mensual) vs. Reparto Propio (Cuenta Independiente)**")
                 gs1, gs2, gs3, gs4 = st.columns(4)
                 n_gaso_p = gs1.number_input("Precio Gasolina ($/L)", min_value=1.0, step=0.5, value=float(cfg["gasolina_precio_litro"]))
                 n_gaso_r = gs2.number_input("Rendimiento (km/L)", min_value=1.0, step=0.5, value=float(cfg["gasolina_rendimiento_km_l"]))
@@ -1281,7 +1323,7 @@ def render_tab_costeo(ctx):
                         "tasa_impuesto_utilidad_pct": n_imp_ut,
                     }
                     filas_cfg_out = [
-                        [clave, cat_c, nuevos_vals.get(clave, val_c), uni_c, desc_c]
+                        [clave, cat_c, nuevos_vals.get(clave, cfg.get(clave, val_c)), uni_c, desc_c]
                         for clave, cat_c, val_c, uni_c, desc_c in CONFIG_COSTOS_OP_SEED
                     ]
                     reemplazar_hoja_completa(
