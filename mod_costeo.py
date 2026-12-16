@@ -534,13 +534,18 @@ def render_tab_costeo(ctx):
     )
 
     with c_mod2:
-        st.caption("ℹ️ Contabilidad siempre registra **Costo Real**.")
+        sobrescribir_excel = st.checkbox(
+            "Sobrescribir precios ya guardados",
+            value=True,
+            key="cfo_sobrescribir_precios",
+            help="Actualiza proveedores, presentaciones y precios (columnas E-M) sin tocar tu stock actual.",
+        )
     with c_mod3:
-        if st.button("📥 Sincronizar Precios del Excel a Inventario", use_container_width=True, help="Crea las columnas E-M en Inventario y carga tus precios del Excel sin tocar tu stock actual."):
+        if st.button("📥 Sincronizar Precios del Excel a Inventario", use_container_width=True, help="Crea/actualiza las columnas E-M en Inventario sin tocar tu stock actual."):
             with st.spinner("Sincronizando catálogo maestro en Google Sheets..."):
-                act_n, new_n = sincronizar_semillas_insumos_excel(sheet_inv, sobrescribir_precios=False)
+                act_n, new_n = sincronizar_semillas_insumos_excel(sheet_inv, sobrescribir_precios=sobrescribir_excel)
                 st.cache_data.clear()
-                st.success(f"✅ Catálogo sincronizado: {act_n} precios completados y {new_n} insumos/toppings nuevos agregados.")
+                st.success(f"✅ Catálogo sincronizado: {act_n} precios actualizados y {new_n} insumos/toppings nuevos agregados.")
                 st.rerun()
 
     # --- KPIs EJECUTIVOS SUPERIORES ---
