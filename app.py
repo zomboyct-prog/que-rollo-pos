@@ -34,7 +34,6 @@ from config import (
 )
 from db_sheets import (
     obtener_recursos,
-    obtener_stock_base,
     obtener_stock_bodega_sabores,
     obtener_stock_desechables_empaque,
     obtener_ventas_historial,
@@ -59,6 +58,7 @@ from pdf_utils import (
     generar_pdf_finanzas,
 )
 from mod_operacion import render_tab_ventas, render_tab_entregas
+from mod_costeo import render_tab_costeo
 
 inyectar_estilo_querollo()
 
@@ -164,6 +164,7 @@ nombres_tabs = ["💰 PUNTO DE VENTA", "🤝 ENTREGAS Y CUSTODIA"]
 if PUEDE_VER_COCINA:
     nombres_tabs.append("📦 INVENTARIO Y COCINA")
 if ES_ADMIN:
+    nombres_tabs.append("🧮 COSTEO Y RECETAS")
     nombres_tabs.append("📊 FINANZAS Y RENTABILIDAD")
 
 tabs = st.tabs(nombres_tabs)
@@ -172,6 +173,9 @@ tab_entregas = tabs[1]
 idx_tab_next = 2
 tab_cocina = tabs[idx_tab_next] if PUEDE_VER_COCINA else None
 if PUEDE_VER_COCINA:
+    idx_tab_next += 1
+tab_costeo = tabs[idx_tab_next] if ES_ADMIN else None
+if ES_ADMIN:
     idx_tab_next += 1
 tab_finanzas = tabs[idx_tab_next] if ES_ADMIN else None
 
@@ -373,7 +377,6 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
             ])
             st.dataframe(df_sab_bodega, use_container_width=True, hide_index=True)
 
-            # --- RESUMEN DE DESECHABLES Y ETIQUETAS EN ALMACÉN ---
             st.markdown("#### 🏷️ Desechables y Etiquetas en Almacén")
             empaque_info = obtener_stock_desechables_empaque()
             cols_emp = st.columns(len(empaque_info))
@@ -444,7 +447,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                     p_n, cat_n, uni_n = None, "Insumos", "g"
             else:
                 p_n = st.text_input("Nombre del Nuevo Producto / Gasto")
-                opciones_cat = ["Insumos", "Desechables", "Transporte", "Gastos Varios"]
+                opciones_cat = ["Insumos", "Toppings", "Desechables", "Transporte", "Gastos Varios"]
                 if ES_ADMIN:
                     opciones_cat.append("Pago de Deuda")
                 cat_n = st.selectbox("Categoría", opciones_cat)
@@ -664,7 +667,15 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
 
 
 # ==========================================
-#   PESTAÑA 4: FINANZAS Y RENTABILIDAD (SOLO ADMIN)
+#   PESTAÑA 4: COSTEO Y RECETAS (SOLO ADMIN)
+# ==========================================
+if ES_ADMIN and tab_costeo is not None:
+    with tab_costeo:
+        render_tab_costeo(ctx)
+
+
+# ==========================================
+#   PESTAÑA 5: FINANZAS Y RENTABILIDAD (SOLO ADMIN)
 # ==========================================
 if ES_ADMIN and tab_finanzas is not None:
     with tab_finanzas:
@@ -890,7 +901,7 @@ if ES_ADMIN and tab_finanzas is not None:
         with sim_h2:
             boton_info(
                 "Simulador de Margen (Costeo Real Qué Rollo)",
-                "Según tu costeo oficial: receta base ($11.26) + empaque caja y sticker ($6.97) = $18.23 base, y con toppings el promedio es $21.23 por rol."
+                "Ahora puedes ver tu costeo exacto por sabor en la pestaña 🧮 COSTEO Y RECETAS."
             )
 
         costo_unit_est = st.number_input(
