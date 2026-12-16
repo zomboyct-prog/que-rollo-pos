@@ -5,10 +5,12 @@ import streamlit as st
 
 from config import (
     PRODUCTO_BASE,
+    RENDIMIENTO_LOTE,
     GRAMAJE_PORCION_DEFAULT,
     HEX_CANELA,
     HEX_ROSA,
     HEX_CAFE,
+    RECETA_MASA,
     INSUMOS_SEED_EXCEL,
     CONFIG_COSTOS_OP_SEED,
     boton_info,
@@ -487,6 +489,231 @@ def calcular_carta_sabores(df_carta, res_base, catalogo, costo_empaque_rol, opex
 
 
 # ==========================================
+#   MOTOR REUTILIZABLE PARA POS Y MERMAS (FASE 2)
+# ==========================================
+def obtener_resumen_motor_costeo():
+    """
+    Carga en una sola llamada el motor completo en modo COSTO REAL (contable)
+    para calcular COGS_Real en cada venta del POS y Costo_Merma_Real en Cocina/Ruta.
+    """
+    df_inv = obtener_df("Inventario")
+    df_receta = obtener_df_costeo("Recetas_Base")
+    df_carta = obtener_df_costeo("Carta_Sabores")
+    df_empaques = obtener_df_costeo("Empaques_Reglas")
+    df_cfg_op = obtener_df_costeo("Config_Costos_Op")
+
+    cfg = cargar_config_operativa_dict(df_cfg_op)
+    catalogo = construir_catalogo_insumos(df_inv)
+    gramaje = cfg.get("gramaje_porcion_g", GRAMAJE_PORCION_DEFAULT)
+    res_base = calcular_receta_base(df_receta, catalogo, gramaje_porcion=gramaje, modo_conservador="panadero")
+    res_op = calcular_costos_operativos(cfg, porciones_lote=res_base["porciones_vendibles"])
+    res_emp_lista, costo_emp_ind = calcular_costeo_empaques(df_empaques, catalogo)
+    carta_real = calcular_carta_sabores(
+        df_carta, res_base, catalogo, costo_emp_ind, res_op["opex_activo_rol"],
+        retencion_apps_pct=cfg.get("apps_retencion_impuestos_pct", 10.1),
+        usar_conservador=False,
+    )
+    mapa_carta = {normalizar_texto(s["Sabor"]): s for s in carta_real}
+    mapa_empaques = {normalizar_texto(e["Tipo_Empaque"]): e for e in res_emp_lista}
+
+    return {
+        "cfg": cfg,
+        "catalogo": catalogo,
+        "res_base": res_base,
+        "res_op": res_op,
+        "df_empaques": df_empaques,
+        "res_emp_lista": res_emp_lista,
+        "costo_emp_ind": costo_emp_ind,
+        "carta_real": carta_real,
+        "mapa_carta": mapa_carta,
+        "mapa_empaques": mapa_empaques,
+    }
+
+
+def calcular_cogs_venta_real(items_a_cobrar, tipo_empaque, motor):
+    """
+    Calcula el Costo de Ventas (COGS) contable exacto (SIEMPRE a Costo Real):
+    - Ingredientes base + Toppings (con merma de manga) por cada sabor vendido.
+    - Empaque real según presentación (Individual vs Caja_4 / Caja_6, reflejando ahorro de combo).
+    - Café estimado conservador si la venta incluye cafés ($14 costo directo promedio si no está en catálogo).
+    """
+    if not items_a_cobrar or not motor:
+        return 0.0
+
+    mapa_carta = motor.get("mapa_carta", {})
+    mapa_emp = motor.get("mapa_empaques", {})
+    costo_base_def = motor.get("res_base", {}).get("costo_rol_real_con_f", 10.67)
+    costo_emp_ind = motor.get("costo_emp_ind", 6.97)
+
+    total_roles = 0
+    cogs_ingredientes = 0.0
+    cogs_cafe = 0.0
+
+    for it in items_a_cobrar:
+        desc = str(it.get("desc", ""))
+        cant = int(it.get("cant", 0) or 0)
+        roles_it = int(it.get("roles", 0) or 0)
+        if cant <= 0:
+            continue
+
+        if roles_it > 0:
+            total_roles += roles_it
+            # Identificamos el sabor exacto (tanto en rol individual como dentro de Promo)
+            sabor_match = None
+            desc_norm = normalizar_texto(desc)
+            for k_sab, s_data in sorted(mapa_carta.items(), key=lambda x: len(x[0]), reverse=True):
+                if k_sab in desc_norm or k_sab.replace("rol ", "") in desc_norm:
+                    sabor_match = s_data
+                    break
+            if sabor_match:
+                costo_ing_unit = float(sabor_match["Costo Base ($)"]) + float(sabor_match["Costo Toppings ($)"])
+            else:
+                costo_ing_unit = costo_base_def
+            cogs_ingredientes += roles_it * costo_ing_unit
+
+            if "cafe" in desc_norm or "promo" in desc_norm:
+                cogs_cafe += cant * 14.0
+        else:
+            # Café individual
+            cogs_cafe += cant * 14.0
+
+    # Empaque dinámico: si es Caja_4 o Caja_6 cobra el costo real de la caja por rol/combo
+    emp_info = mapa_emp.get(normalizar_texto(tipo_empaque))
+    if emp_info and total_roles > 0:
+        roles_x_emp = max(1, int(emp_info.get("Roles", 1)))
+        cajas_usadas = max(1, math.ceil(total_roles / float(roles_x_emp)))
+        cogs_empaque = cajas_usadas * float(emp_info.get("Costo Empaque ($)", costo_emp_ind))
+    else:
+        cogs_empaque = total_roles * costo_emp_ind
+
+    return round(cogs_ingredientes + cogs_empaque + cogs_cafe, 2)
+
+
+def calcular_costo_merma_real(tipo, nombre_item, cantidad, motor):
+    """Calcula el valor real en $ de una merma (masa cruda, rol terminado o insumo) para el Estado de Resultados."""
+    if not motor or cantidad <= 0:
+        return 0.0
+    catalogo = motor.get("catalogo", {})
+    if tipo == "masa":
+        factor = float(cantidad) / float(RENDIMIENTO_LOTE)
+        costo_masa = 0.0
+        for ing_m, cant_m in RECETA_MASA.items():
+            cu = catalogo.get(normalizar_texto(ing_m), {}).get("costo_unitario", 0.0)
+            costo_masa += (cant_m * factor) * cu
+        return round(costo_masa, 2)
+    elif tipo == "rol":
+        s_data = motor.get("mapa_carta", {}).get(normalizar_texto(nombre_item))
+        if s_data:
+            return round(float(cantidad) * float(s_data["COGS Real Contable ($)"]), 2)
+        base_r = motor.get("res_base", {}).get("costo_rol_real_con_f", 10.67)
+        emp_r = motor.get("costo_emp_ind", 6.97)
+        return round(float(cantidad) * (base_r + emp_r), 2)
+    else:
+        cu = catalogo.get(normalizar_texto(nombre_item), {}).get("costo_unitario", 0.0)
+        return round(float(cantidad) * cu, 2)
+
+
+def _render_resumen_estilo_excel(carta_real, carta_cons, res_base, res_op, costo_emp_ind, cfg):
+    """
+    Tarjeta ejecutiva inspirada 1:1 en tu hoja 'Costeo ROLES' del Excel:
+    muestra Costo Total del Lote, Costo por Porción, Gastos, Utilidad Mostrador/DiDi
+    e Inversión Inicial comparando Costo Real vs. Costo Conservador (con recargo).
+    """
+    if not carta_real:
+        return
+
+    st.markdown("#### 📋 Resumen Ejecutivo de Costeo (Vista Rápida Estilo Excel)")
+    sabores_disp = [s["Sabor"] for s in carta_real]
+    c_sel, c_info = st.columns([1.4, 2.2])
+    sabor_vista = c_sel.selectbox("🔍 Selecciona producto/sabor a inspeccionar:", sabores_disp, key="excel_view_sabor")
+
+    sr = next(s for s in carta_real if s["Sabor"] == sabor_vista)
+    sc = next((s for s in carta_cons if s["Sabor"] == sabor_vista), sr)
+
+    porciones = max(1, int(res_base["porciones_vendibles"]))
+    precio_most = float(sr["Precio Mostrador ($)"])
+    precio_didi_inv = float(sr["Precio DiDi ($)"])
+    precio_didi_ref = round(precio_most * 1.30, 2)
+    venta_lote = precio_most * porciones
+    gastos_10_real_lote = round(res_base["costo_lote_real"] * 0.10, 2)
+    gastos_10_cons_lote = round(res_base["costo_lote_cons"] * 0.10, 2)
+
+    # Costos por porción y por lote (Ingredientes + Empaque + OPEX/Gastos)
+    costo_porcion_real = float(sr["Costo Total ($)"])
+    costo_porcion_cons = float(sc["Costo Total ($)"])
+    costo_lote_real_full = round(costo_porcion_real * porciones, 2)
+    costo_lote_cons_full = round(costo_porcion_cons * porciones, 2)
+
+    util_porcion_real = round(precio_most - costo_porcion_real, 2)
+    util_porcion_cons = round(precio_most - costo_porcion_cons, 2)
+    margen_real_pct = (util_porcion_real / precio_most * 100.0) if precio_most > 0 else 0.0
+    margen_cons_pct = (util_porcion_cons / precio_most * 100.0) if precio_most > 0 else 0.0
+
+    util_didi_real = round(float(sr["Neto DiDi tras Imp. ($)"]) - costo_porcion_real, 2)
+    util_didi_cons = round(float(sc["Neto DiDi tras Imp. ($)"]) - costo_porcion_cons, 2)
+
+    util_lote_real = round(venta_lote - costo_lote_real_full, 2)
+    util_lote_cons = round(venta_lote - costo_lote_cons_full, 2)
+
+    with c_info:
+        st.caption(
+            f"**{sabor_vista}** • Rinde: **{res_base['peso_total_g']:,.0f} g** ÷ **{cfg.get('gramaje_porcion_g', 125):g} g** = "
+            f"**{porciones} porciones** | Precio Mostrador: **${precio_most:,.2f}** | "
+            f"Precio DiDi exacto (inversa): **${precio_didi_inv:,.2f}** *(ref. x1.30: ${precio_didi_ref:,.2f})*"
+        )
+
+    # Fila 1 de tarjetas grandes (Los números que siempre consultas primero)
+    e1, e2, e3, e4, e5 = st.columns(5)
+    e1.metric("🥐 Costo x Porción (Real)", f"${costo_porcion_real:,.2f}", delta=f"Con recargo: ${costo_porcion_cons:,.2f}", delta_color="off")
+    e2.metric("💵 Utilidad x Porción (Real)", f"${util_porcion_real:,.2f}", delta=f"Margen {margen_real_pct:.1f}%", delta_color="off")
+    e3.metric("🛡️ Utilidad x Porción (Recargo)", f"${util_porcion_cons:,.2f}", delta=f"Margen {margen_cons_pct:.1f}%", delta_color="off")
+    e4.metric("📦 Venta Lote (12 pzas)", f"${venta_lote:,.2f}", delta=f"Utilidad lote real: ${util_lote_real:,.2f}", delta_color="off")
+    e5.metric("🛒 Inversión Inicial Paquetes", f"${res_base['inversion_paquetes_unicos']:,.2f}", delta="Paquetes únicos s/duplicar", delta_color="off")
+
+    # Tabla comparativa exacta estilo encabezado Excel
+    tabla_excel = pd.DataFrame([
+        {
+            "Concepto (Estilo Excel)": "Costo Total del Lote (Insumos + Empaque + OPEX)",
+            "Escenario Conservador (c/ Recargo)": f"${costo_lote_cons_full:,.2f}",
+            "Escenario Real (Contable)": f"${costo_lote_real_full:,.2f}",
+            "Referencia / Nota": f"{porciones} porciones de {cfg.get('gramaje_porcion_g', 125):g} g",
+        },
+        {
+            "Concepto (Estilo Excel)": "Costo por Porción (1 Rol completo)",
+            "Escenario Conservador (c/ Recargo)": f"${costo_porcion_cons:,.2f}",
+            "Escenario Real (Contable)": f"${costo_porcion_real:,.2f}",
+            "Referencia / Nota": f"Base ${sr['Costo Base ($)']} + Top ${sr['Costo Toppings ($)']} + Emp ${costo_emp_ind} + OPEX ${res_op['opex_activo_rol']}",
+        },
+        {
+            "Concepto (Estilo Excel)": "Gastos Indirectos / Referencia 10% del costo",
+            "Escenario Conservador (c/ Recargo)": f"${gastos_10_cons_lote:,.2f} / lote",
+            "Escenario Real (Contable)": f"${gastos_10_real_lote:,.2f} / lote",
+            "Referencia / Nota": f"OPEX real configurado: ${res_op['opex_activo_rol'] * porciones:,.2f} / lote",
+        },
+        {
+            "Concepto (Estilo Excel)": "Utilidad por Porción — Mostrador",
+            "Escenario Conservador (c/ Recargo)": f"${util_porcion_cons:,.2f} ({margen_cons_pct:.1f}%)",
+            "Escenario Real (Contable)": f"${util_porcion_real:,.2f} ({margen_real_pct:.1f}%)",
+            "Referencia / Nota": f"A precio mostrador ${precio_most:,.2f}",
+        },
+        {
+            "Concepto (Estilo Excel)": "Utilidad por Porción — DiDi (Neto tras comisión e imp.)",
+            "Escenario Conservador (c/ Recargo)": f"${util_didi_cons:,.2f}",
+            "Escenario Real (Contable)": f"${util_didi_real:,.2f}",
+            "Referencia / Nota": f"Vendiendo en DiDi a ${precio_didi_inv:,.2f}",
+        },
+        {
+            "Concepto (Estilo Excel)": "Utilidad Neta del Lote Completo",
+            "Escenario Conservador (c/ Recargo)": f"${util_lote_cons:,.2f}",
+            "Escenario Real (Contable)": f"${util_lote_real:,.2f}",
+            "Referencia / Nota": f"Ingresos lote: ${venta_lote:,.2f}",
+        },
+    ])
+    st.dataframe(tabla_excel, use_container_width=True, hide_index=True)
+    st.divider()
+
+
+# ==========================================
 #   INTERFAZ STREAMLIT — FASE 1 CFO
 # ==========================================
 def render_tab_costeo(ctx):
@@ -527,11 +754,17 @@ def render_tab_costeo(ctx):
     res_base = calcular_receta_base(df_receta, catalogo, gramaje_porcion=gramaje_actual, modo_conservador=modo_cons, merma_pct=merma_alt_pct)
     res_op = calcular_costos_operativos(cfg, porciones_lote=res_base["porciones_vendibles"])
     res_emp_lista, costo_emp_ind = calcular_costeo_empaques(df_empaques, catalogo)
-    carta_calc = calcular_carta_sabores(
+    carta_real = calcular_carta_sabores(
         df_carta, res_base, catalogo, costo_emp_ind, res_op["opex_activo_rol"],
         retencion_apps_pct=cfg.get("apps_retencion_impuestos_pct", 10.1),
-        usar_conservador=usar_cons,
+        usar_conservador=False,
     )
+    carta_cons = calcular_carta_sabores(
+        df_carta, res_base, catalogo, costo_emp_ind, res_op["opex_activo_rol"],
+        retencion_apps_pct=cfg.get("apps_retencion_impuestos_pct", 10.1),
+        usar_conservador=True,
+    )
+    carta_calc = carta_cons if usar_cons else carta_real
 
     with c_mod2:
         sobrescribir_excel = st.checkbox(
@@ -586,6 +819,9 @@ def render_tab_costeo(ctx):
         st.warning("🚨 **Reabastecimiento en Insumos Críticos:** " + " | ".join(alertas_stock_crit[:5]))
     if alertas_margen:
         st.info("📉 **Sabores debajo de tu margen objetivo en el escenario actual:** " + " | ".join(alertas_margen[:5]))
+
+    # --- RESUMEN EJECUTIVO ESTILO EXCEL (COSTO POR PORCIÓN, LOTE, UTILIDAD) ---
+    _render_resumen_estilo_excel(carta_real, carta_cons, res_base, res_op, costo_emp_ind, cfg)
 
     subtabs = st.tabs([
         "🧂 1. Insumos y Rendimiento",
