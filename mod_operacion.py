@@ -1216,18 +1216,18 @@ def render_tab_entregas(ctx):
                         detalle_dev = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_dev.items() if c > 0)
                         ajustar_stock_sabores_lote(sheet_inv, sabores_dev)
                         registrar_entrega_custodia(
-                        registrar_ledger(
-                            sheet_gas,
-                            f"Merma en ruta {sabor_mr} ({quien_merma_r}) - {motivo_mr.strip()}",
-                            0.0,
-                            cant_mr,
-                            "Merma",
-                            tipo_contable="OPERATIVO_CERO",
-                            usuario=usuario_actual,
-                            costo_merma_real=calcular_costo_merma_real("rol", sabor_mr, cant_mr, motor_costeo_ent),
+                            sheet_entregas,
+                            tipo="DEVOLUCION_COCINA",
+                            entrega_de=quien_devuelve,
+                            recibe_a="Nelly Alba (Producción)",
+                            cant_roles=cant_dev,
+                            detalle_sabores=detalle_dev,
+                            estado="CONFIRMADA",
+                            monto_efectivo=0.0,
+                            notas=f"Devuelto a Bodega Central | Registró {usuario_actual}",
                         )
                         st.cache_data.clear()
-                        st.success("✅ Merma en ruta descontada de custodia y valuada a costo real en auditoría.")
+                        st.success(f"✅ Se devolvieron {cant_dev} rol(es) ({detalle_dev}) a Bodega Central.")
                         st.rerun()
 
         elif operacion_vendedor == "💔 Reportar rol dañado en traslado":
@@ -1256,9 +1256,18 @@ def render_tab_entregas(ctx):
                             monto_efectivo=0.0,
                             notas=f"{motivo_mr.strip()} | Reportó {usuario_actual}",
                         )
-                        registrar_ledger(sheet_gas, f"Merma en ruta {sabor_mr} ({quien_merma_r}) - {motivo_mr.strip()}", 0.0, cant_mr, "Merma")
+                        registrar_ledger(
+                            sheet_gas,
+                            f"Merma en ruta {sabor_mr} ({quien_merma_r}) - {motivo_mr.strip()}",
+                            0.0,
+                            cant_mr,
+                            "Merma",
+                            tipo_contable="OPERATIVO_CERO",
+                            usuario=usuario_actual,
+                            costo_merma_real=calcular_costo_merma_real("rol", sabor_mr, cant_mr, motor_costeo_ent),
+                        )
                         st.cache_data.clear()
-                        st.success("✅ Merma en ruta descontada de custodia y registrada en auditoría.")
+                        st.success("✅ Merma en ruta descontada de custodia y valuada a costo real en auditoría.")
                         st.rerun()
 
         else:
