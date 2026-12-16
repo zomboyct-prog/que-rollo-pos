@@ -58,7 +58,12 @@ from pdf_utils import (
     generar_pdf_finanzas,
 )
 from mod_operacion import render_tab_ventas, render_tab_entregas
-from mod_costeo import render_tab_costeo
+from mod_costeo import (
+    render_tab_costeo,
+    obtener_resumen_motor_costeo,
+    calcular_costo_merma_real,
+)
+from mod_tesoreria import render_tab_tesoreria
 
 inyectar_estilo_querollo()
 
@@ -165,6 +170,7 @@ if PUEDE_VER_COCINA:
     nombres_tabs.append("📦 INVENTARIO Y COCINA")
 if ES_ADMIN:
     nombres_tabs.append("🧮 COSTEO Y RECETAS")
+    nombres_tabs.append("💼 TESORERÍA Y GASTOS")
     nombres_tabs.append("📊 FINANZAS Y RENTABILIDAD")
 
 tabs = st.tabs(nombres_tabs)
@@ -177,12 +183,16 @@ if PUEDE_VER_COCINA:
 tab_costeo = tabs[idx_tab_next] if ES_ADMIN else None
 if ES_ADMIN:
     idx_tab_next += 1
+tab_tesoreria = tabs[idx_tab_next] if ES_ADMIN else None
+if ES_ADMIN:
+    idx_tab_next += 1
 tab_finanzas = tabs[idx_tab_next] if ES_ADMIN else None
 
 ctx = {
     "sheet_inv": sheet_inv,
     "sheet_v": sheet_v,
     "sheet_gas": sheet_gas,
+    "sheet_deudas": sheet_deudas,
     "sheet_entregas": sheet_entregas,
     "stock_bodega": stock_bodega_global,
     "stock_bodega_sabores": stock_bodega_sabores,
@@ -455,15 +465,32 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
 
             costo_n = st.number_input("Costo Total ($)", min_value=0.0, step=10.0)
             cant_n = st.number_input("Cantidad comprada", min_value=0.0, step=10.0)
+            cta_pago_rap = st.selectbox("Pagado desde:", ["Caja_Chica", "Banco", "Tarjeta_Credito", "Credito_Proveedor"], key="coc_cta_pago")
 
             if st.button("➕ GUARDAR COMPRA / GASTO", type="primary", use_container_width=True):
                 if p_n and str(p_n).strip() != "":
                     nombre_limpio = str(p_n).strip()
-                    registrar_ledger(sheet_gas, f"{nombre_limpio} [{st.session_state['user_name']}]", costo_n, cant_n, cat_n)
+                    if cat_n == "Pago de Deuda":
+                        tc_rap = "PAGO_DEUDA"
+                    elif cat_n in ("Transporte", "Gastos Varios"):
+                        tc_rap = "OPEX"
+                    else:
+                        tc_rap = "COMPRA_INVENTARIO"
+                    registrar_ledger(
+                        sheet_gas,
+                        f"{nombre_limpio} [{st.session_state['user_name']}]",
+                        costo_n,
+                        cant_n,
+                        cat_n,
+                        tipo_contable=tc_rap,
+                        subcategoria_opex="Gasolina_Surtido" if cat_n == "Transporte" else ("Otros_Fijos" if tc_rap == "OPEX" else ""),
+                        cuenta_pago=cta_pago_rap,
+                        usuario=st.session_state["user_name"],
+                    )
                     if cat_n != "Pago de Deuda" and cant_n > 0:
                         ajustar_stock_hoja(sheet_inv, nombre_limpio, cant_n, unidad=uni_n, categoria=cat_n)
                     st.cache_data.clear()
-                    st.success("✅ Compra/gasto registrado.")
+                    st.success(f"✅ Registro guardado ({tc_rap} vía {cta_pago_rap}).")
                     st.rerun()
                 else:
                     st.warning("Escribe o selecciona un nombre.")
@@ -509,70 +536,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                     if total_auto <= 0:
                         st.error("Indica al menos 1 rol producido en algún sabor.")
                     else:
-                        with st.spinner("Actualizando bodega por sabor..."):
-                            for ing, cant_r in RECETA_ROL.items():
-                                ajustar_stock_hoja(sheet_inv, ing, -cant_r, unidad="g", categoria="Insumos")
-                            ajustar_stock_sabores_lote(sheet_inv, sabores_lote_auto)
-                            desc_emp = descontar_empaque_por_roles(sheet_inv, total_auto)
-                            det_auto = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_lote_auto.items() if c > 0)
-                            registrar_ledger(
-                                sheet_gas,
-                                f"Lote ({det_auto}) - {st.session_state['user_name']}",
-                                0.0,
-                                total_auto,
-                                "Producción"
-                            )
-                        st.cache_data.clear()
-                        extra_emp = f" | Empaque descontado: {', '.join(desc_emp)}" if desc_emp else ""
-                        st.success(f"✅ +{total_auto} roles añadidos a Bodega Central ({det_auto}){extra_emp}.")
-                        st.rerun()
-
-        elif modo_cocina == "Producir Personalizado":
-            with st.form("form_prod_personalizada"):
-                cols_cocina = st.columns(3)
-                cantidades_usadas = {}
-                for i, (ingrediente, gramos_default) in enumerate(RECETA_ROL.items()):
-                    with cols_cocina[i % 3]:
-                        cantidades_usadas[ingrediente] = st.number_input(
-                            f"{ingrediente}",
-                            min_value=0.0,
-                            value=float(gramos_default),
-                            step=5.0,
-                            key=f"pers_{ingrediente}"
-                        )
-                st.markdown("**Roles obtenidos por sabor en esta tanda:**")
-                sabores_pers = {}
-                c_pp1, c_pp2 = st.columns(2)
-                for i_pp, sab in enumerate(SABORES_MENU):
-                    val_def_p = RENDIMIENTO_LOTE if i_pp == 0 else 0
-                    with (c_pp1 if i_pp % 2 == 0 else c_pp2):
-                        sabores_pers[sab] = st.number_input(sab, min_value=0, step=1, value=val_def_p, key=f"pers_sab_{sab}")
-
-                if st.form_submit_button("🛠️ REGISTRAR PRODUCCIÓN PERSONALIZADA", type="primary"):
-                    piezas_obtenidas = sum(sabores_pers.values())
-                    if piezas_obtenidas <= 0:
-                        st.error("Indica al menos 1 rol obtenido en algún sabor.")
-                    else:
-                        with st.spinner("Actualizando bodega por sabor..."):
-                            for ing_usado, cant_usada in cantidades_usadas.items():
-                                if cant_usada > 0:
-                                    ajustar_stock_hoja(sheet_inv, ing_usado, -cant_usada, unidad="g", categoria="Insumos")
-                            ajustar_stock_sabores_lote(sheet_inv, sabores_pers)
-                            desc_emp = descontar_empaque_por_roles(sheet_inv, piezas_obtenidas)
-                            det_pers = ", ".join(f"{c} {s.replace('Rol ', '')}" for s, c in sabores_pers.items() if c > 0)
-                            registrar_ledger(
-                                sheet_gas,
-                                f"Lote Personalizado ({det_pers}) - {st.session_state['user_name']}",
-                                0.0,
-                                piezas_obtenidas,
-                                "Producción"
-                            )
-                        st.cache_data.clear()
-                        extra_emp = f" | Empaque descontado: {', '.join(desc_emp)}" if desc_emp else ""
-                        st.success(f"✅ Producción registrada (+{piezas_obtenidas} roles: {det_pers}){extra_emp}.")
-                        st.rerun()
-
-        else:
+            motor_merma_coc = obtener_resumen_motor_costeo()
             tipo_merma = st.radio(
                 "¿Qué se mermó?",
                 ["🥐 Masa cruda (equivalente en roles)", "🍩 Roles horneados en Bodega Central", "🧂 Insumo suelto en bodega"],
@@ -589,15 +553,19 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                             factor = float(roles_equiv) / float(RENDIMIENTO_LOTE)
                             for ing_m, cant_m in RECETA_MASA.items():
                                 ajustar_stock_hoja(sheet_inv, ing_m, -(cant_m * factor), unidad="g", categoria="Insumos")
+                            costo_m_real = calcular_costo_merma_real("masa", "Masa", roles_equiv, motor_merma_coc)
                             registrar_ledger(
                                 sheet_gas,
                                 f"Masa cruda ({roles_equiv} roles) - {motivo_merma.strip()} [{st.session_state['user_name']}]",
                                 0.0,
                                 roles_equiv,
-                                "Merma"
+                                "Merma",
+                                tipo_contable="OPERATIVO_CERO",
+                                usuario=st.session_state["user_name"],
+                                costo_merma_real=costo_m_real,
                             )
                             st.cache_data.clear()
-                            st.success(f"✅ Merma de masa equivalente a {roles_equiv} roles descontada de insumos.")
+                            st.success(f"✅ Merma de masa ({roles_equiv} roles) descontada y valuada en ${costo_m_real:,.2f} a costo real.")
                             st.rerun()
 
                 elif tipo_merma == "🍩 Roles horneados en Bodega Central":
@@ -609,15 +577,19 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                             st.error("Escribe el motivo para dejar evidencia en bitácora.")
                         else:
                             ajustar_stock_hoja(sheet_inv, sabor_merma_bod, -cant_merma, unidad="pza", categoria="Producto Terminado")
+                            costo_m_real = calcular_costo_merma_real("rol", sabor_merma_bod, cant_merma, motor_merma_coc)
                             registrar_ledger(
                                 sheet_gas,
                                 f"{sabor_merma_bod} - {motivo_merma.strip()} [{st.session_state['user_name']}]",
                                 0.0,
                                 cant_merma,
-                                "Merma"
+                                "Merma",
+                                tipo_contable="OPERATIVO_CERO",
+                                usuario=st.session_state["user_name"],
+                                costo_merma_real=costo_m_real,
                             )
                             st.cache_data.clear()
-                            st.success(f"✅ Merma de {sabor_merma_bod} descontada de Bodega Central y registrada.")
+                            st.success(f"✅ Merma de {sabor_merma_bod} descontada y valuada en ${costo_m_real:,.2f} a costo real.")
                             st.rerun()
 
                 else:
@@ -631,15 +603,19 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                             st.error("Escribe el motivo para dejar evidencia en bitácora.")
                         else:
                             ajustar_stock_hoja(sheet_inv, item_merma, -cant_merma, unidad="g", categoria="Insumos")
+                            costo_m_real = calcular_costo_merma_real("insumo", item_merma, cant_merma, motor_merma_coc)
                             registrar_ledger(
                                 sheet_gas,
                                 f"{item_merma} - {motivo_merma.strip()} [{st.session_state['user_name']}]",
                                 0.0,
                                 cant_merma,
-                                "Merma"
+                                "Merma",
+                                tipo_contable="OPERATIVO_CERO",
+                                usuario=st.session_state["user_name"],
+                                costo_merma_real=costo_m_real,
                             )
                             st.cache_data.clear()
-                            st.success("✅ Merma descontada y registrada.")
+                            st.success(f"✅ Merma descontada y valuada en ${costo_m_real:,.2f} a costo real.")
                             st.rerun()
 
         st.divider()
@@ -675,7 +651,15 @@ if ES_ADMIN and tab_costeo is not None:
 
 
 # ==========================================
-#   PESTAÑA 5: FINANZAS Y RENTABILIDAD (SOLO ADMIN)
+#   PESTAÑA 5: TESORERÍA Y GASTOS (SOLO ADMIN)
+# ==========================================
+if ES_ADMIN and tab_tesoreria is not None:
+    with tab_tesoreria:
+        render_tab_tesoreria(ctx)
+
+
+# ==========================================
+#   PESTAÑA 6: FINANZAS Y RENTABILIDAD (SOLO ADMIN)
 # ==========================================
 if ES_ADMIN and tab_finanzas is not None:
     with tab_finanzas:
