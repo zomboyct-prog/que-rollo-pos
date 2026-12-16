@@ -17,6 +17,11 @@ from config import (
     EQUIPO_QUERROLLO,
     SABORES_MENU,
     EMPAQUE_POR_ROL,
+    INSUMOS_SEED_EXCEL,
+    RECETA_BASE_SUBRECETAS_SEED,
+    CARTA_SABORES_SEED,
+    EMPAQUES_REGLAS_SEED,
+    CONFIG_COSTOS_OP_SEED,
 )
 
 
@@ -69,6 +74,203 @@ def obtener_recursos():
     except Exception as e:
         st.error(f"❌ Error de conexión a Google Sheets ({NOMBRE_SHEET}): {e}")
         return None, None, None, None, None, None, None
+
+
+@st.cache_resource(ttl=600)
+def obtener_recursos_costeo():
+    """Obtiene o auto-crea las 4 pestañas de Fase 1 del Motor de Costeo CFO."""
+    doc, _, _, _, _, _, _ = obtener_recursos()
+    if not doc:
+        return None, None, None, None
+
+    try:
+        sheet_recetas = doc.worksheet("Recetas_Base")
+    except Exception:
+        sheet_recetas = doc.add_worksheet(title="Recetas_Base", rows=200, cols=6)
+        filas_r = [["ID", "Producto_Base", "Subreceta", "Ingrediente", "Cantidad", "Unidad"]]
+        filas_r.extend([list(r) for r in RECETA_BASE_SUBRECETAS_SEED])
+        sheet_recetas.update("A1", filas_r)
+
+    try:
+        sheet_carta = doc.worksheet("Carta_Sabores")
+    except Exception:
+        sheet_carta = doc.add_worksheet(title="Carta_Sabores", rows=100, cols=9)
+        filas_c = [[
+            "Sabor", "Activo", "Usa_Frosting_Base", "Toppings_JSON",
+            "Merma_Topping_Pct", "Precio_Mostrador", "Margen_Meta_Pct",
+            "Comision_DiDi_Pct", "Comision_Uber_Pct"
+        ]]
+        filas_c.extend([list(c) for c in CARTA_SABORES_SEED])
+        sheet_carta.update("A1", filas_c)
+
+    try:
+        sheet_empaques = doc.worksheet("Empaques_Reglas")
+    except Exception:
+        sheet_empaques = doc.add_worksheet(title="Empaques_Reglas", rows=50, cols=5)
+        filas_e = [["Tipo_Empaque", "Descripcion", "Roles_Por_Empaque", "Activo", "Insumos_JSON"]]
+        filas_e.extend([list(e) for e in EMPAQUES_REGLAS_SEED])
+        sheet_empaques.update("A1", filas_e)
+
+    try:
+        sheet_cfg_op = doc.worksheet("Config_Costos_Op")
+    except Exception:
+        sheet_cfg_op = doc.add_worksheet(title="Config_Costos_Op", rows=100, cols=5)
+        filas_o = [["Clave", "Categoria", "Valor", "Unidad", "Descripcion"]]
+        filas_o.extend([list(o) for o in CONFIG_COSTOS_OP_SEED])
+        sheet_cfg_op.update("A1", filas_o)
+
+    return sheet_recetas, sheet_carta, sheet_empaques, sheet_cfg_op
+
+
+@st.cache_data(ttl=60)
+def obtener_df_costeo(hoja):
+    sheet_recetas, sheet_carta, sheet_empaques, sheet_cfg_op = obtener_recursos_costeo()
+    mapa = {
+        "Recetas_Base": sheet_recetas,
+        "Carta_Sabores": sheet_carta,
+        "Empaques_Reglas": sheet_empaques,
+        "Config_Costos_Op": sheet_cfg_op,
+    }
+    sheet = mapa.get(hoja)
+    if sheet:
+        try:
+            valores = sheet.get_all_values()
+            if not valores or len(valores) < 2:
+                return pd.DataFrame()
+            headers = [str(h).strip() for h in valores[0]]
+            filas = [f[:len(headers)] + [""] * max(0, len(headers) - len(f)) for f in valores[1:]]
+            df = pd.DataFrame(filas, columns=headers)
+            df = df.loc[:, [c != "" for c in df.columns]]
+            return df
+        except Exception:
+            return pd.DataFrame()
+    return pd.DataFrame()
+
+
+COLUMNAS_INV_EXTENDIDAS = [
+    "Producto", "Cantidad Actual", "Unidad", "Categoria",
+    "Proveedor", "Unidad_Compra", "Precio_Presentacion",
+    "Contenido_Presentacion", "Costo_Unitario_Real", "Peso_Equiv_g",
+    "Stock_Minimo_Alerta", "Es_Critico", "Ultima_Actualizacion",
+]
+
+
+def asegurar_columnas_inventario(sheet_inv):
+    """Extiende las columnas E-M de la hoja Inventario sin alterar los datos existentes en A-D."""
+    if not sheet_inv:
+        return False
+    if sheet_inv.col_count < len(COLUMNAS_INV_EXTENDIDAS):
+        ejecutar_con_reintento(sheet_inv.resize, cols=len(COLUMNAS_INV_EXTENDIDAS))
+    fila1 = ejecutar_con_reintento(sheet_inv.row_values, 1)
+    if len(fila1) < len(COLUMNAS_INV_EXTENDIDAS) or str(fila1[4] if len(fila1) > 4 else "").strip() == "":
+        headers_nuevos = COLUMNAS_INV_EXTENDIDAS[4:]
+        ejecutar_con_reintento(sheet_inv.update, "E1:M1", [headers_nuevos])
+    return True
+
+
+def sincronizar_semillas_insumos_excel(sheet_inv, sobrescribir_precios=False):
+    """
+    Carga/sincroniza los insumos del Excel (Costeo de QUE ROLLO_LISTO) en la hoja Inventario.
+    Respeta SIEMPRE tu Cantidad Actual (columna B) y solo llena metadatos/precios en E-M
+    (o agrega filas nuevas con stock 0 si el insumo aún no existe).
+    """
+    if not sheet_inv:
+        return 0, 0
+    asegurar_columnas_inventario(sheet_inv)
+    valores = ejecutar_con_reintento(sheet_inv.get_all_values)
+    hoy_txt = datetime.datetime.now().strftime("%Y-%m-%d")
+
+    mapa_filas = {}
+    for idx_r, fila in enumerate(valores[1:], start=2):
+        if fila and str(fila[0]).strip():
+            mapa_filas[normalizar_texto(fila[0])] = (idx_r, fila)
+
+    actualizados = 0
+    nuevas_filas = []
+
+    for item in INSUMOS_SEED_EXCEL:
+        clave = normalizar_texto(item["Producto"])
+        precio = float(item["Precio_Presentacion"])
+        cont = float(item["Contenido_Presentacion"])
+        costo_u = round(precio / cont, 6) if cont > 0 else 0.0
+
+        meta_em = [
+            item["Proveedor"],
+            item["Unidad_Compra"],
+            round(precio, 2),
+            round(cont, 2),
+            costo_u,
+            round(float(item["Peso_Equiv_g"]), 2),
+            round(float(item["Stock_Minimo_Alerta"]), 2),
+            item["Es_Critico"],
+            hoy_txt,
+        ]
+
+        if clave in mapa_filas:
+            row_idx, fila_exist = mapa_filas[clave]
+            precio_exist = str(fila_exist[6]).strip() if len(fila_exist) > 6 else ""
+            if sobrescribir_precios or not precio_exist or precio_exist in ("0", "0.0", ""):
+                ejecutar_con_reintento(sheet_inv.update, f"E{row_idx}:M{row_idx}", [meta_em])
+                actualizados += 1
+        else:
+            nuevas_filas.append([
+                item["Producto"], 0.0, item["Unidad"], item["Categoria"], *meta_em
+            ])
+
+    if nuevas_filas:
+        ejecutar_con_reintento(sheet_inv.append_rows, nuevas_filas)
+
+    return actualizados, len(nuevas_filas)
+
+
+def guardar_insumo_catalogo(
+    sheet_inv, producto, unidad, categoria, proveedor, unidad_compra,
+    precio_pres, contenido_pres, peso_equiv_g, stock_min, es_critico
+):
+    """Guarda o actualiza un insumo en el Catálogo Maestro conservando su Cantidad Actual."""
+    if not sheet_inv or not str(producto).strip():
+        return
+    asegurar_columnas_inventario(sheet_inv)
+    nombre_clean = str(producto).strip()
+    costo_u = round(float(precio_pres) / float(contenido_pres), 6) if float(contenido_pres) > 0 else 0.0
+    hoy_txt = datetime.datetime.now().strftime("%Y-%m-%d")
+
+    valores = ejecutar_con_reintento(sheet_inv.get_all_values)
+    objetivo = normalizar_texto(nombre_clean)
+    for idx_r, fila in enumerate(valores[1:], start=2):
+        if fila and normalizar_texto(fila[0]) == objetivo:
+            stock_act = fila[1] if len(fila) > 1 and str(fila[1]).strip() != "" else 0.0
+            try:
+                stock_act_val = float(str(stock_act).replace(",", "").strip())
+            except Exception:
+                stock_act_val = 0.0
+            fila_nueva = [
+                nombre_clean, stock_act_val, unidad, categoria,
+                proveedor, unidad_compra, round(float(precio_pres), 2),
+                round(float(contenido_pres), 2), costo_u,
+                round(float(peso_equiv_g), 2), round(float(stock_min), 2),
+                "SI" if es_critico else "NO", hoy_txt,
+            ]
+            ejecutar_con_reintento(sheet_inv.update, f"A{idx_r}:M{idx_r}", [fila_nueva])
+            return
+
+    fila_nueva = [
+        nombre_clean, 0.0, unidad, categoria,
+        proveedor, unidad_compra, round(float(precio_pres), 2),
+        round(float(contenido_pres), 2), costo_u,
+        round(float(peso_equiv_g), 2), round(float(stock_min), 2),
+        "SI" if es_critico else "NO", hoy_txt,
+    ]
+    ejecutar_con_reintento(sheet_inv.append_row, fila_nueva)
+
+
+def reemplazar_hoja_completa(sheet, headers, filas):
+    """Reescribe de forma limpia y en 1 sola operación una hoja de configuración/recetas."""
+    if not sheet:
+        return
+    ejecutar_con_reintento(sheet.clear)
+    datos = [headers] + filas
+    ejecutar_con_reintento(sheet.update, "A1", datos)
 
 
 @st.cache_data(ttl=60)
@@ -124,11 +326,9 @@ def _buscar_fila_empaque(df_inv, col_prod, item_cfg):
     objetivo_norm = normalizar_texto(item_cfg["nombre"])
     keywords = [normalizar_texto(k) for k in item_cfg.get("keywords", [])]
 
-    # 1. Coincidencia exacta primero
     for _, fila in df_inv.iterrows():
         if normalizar_texto(fila[col_prod]) == objetivo_norm:
             return str(fila[col_prod]).strip()
-    # 2. Coincidencia por palabra clave (por si en el Sheet se llama 'Domos' o 'Etiquetas')
     for _, fila in df_inv.iterrows():
         p_norm = normalizar_texto(fila[col_prod])
         if any(k in p_norm for k in keywords):
@@ -219,7 +419,6 @@ def parsear_sabores_texto(texto):
         return conteo
 
     txt = str(texto)
-    # Ordenamos de mayor a menor longitud para que 'Nutella Queso de Bola' coincida antes que 'Nutella'
     pares_sabor = sorted(
         [
             (s, normalizar_texto(s), normalizar_texto(s.replace("Rol ", "")))
@@ -229,7 +428,6 @@ def parsear_sabores_texto(texto):
         reverse=True,
     )
 
-    # Separamos por '+' o ',' para analizar cada ítem
     partes = re.split(r"[+,]", txt)
     for parte in partes:
         p_norm = normalizar_texto(parte)
@@ -503,10 +701,6 @@ def calcular_custodia_equipo(df_entregas):
 
 
 def calcular_resumen_stock_global(stock_bodega, custodia_map):
-    """
-    Calcula la foto completa del inventario (global y separado por sabor):
-    - stock_bodega puede ser dict {sabor: cant} o int.
-    """
     if isinstance(stock_bodega, dict):
         por_sabor_bodega = {s: max(0, int(stock_bodega.get(s, 0))) for s in SABORES_MENU}
         bodega_limpio = sum(por_sabor_bodega.values())
@@ -541,7 +735,6 @@ def calcular_resumen_stock_global(stock_bodega, custodia_map):
 
 
 def obtener_ultimo_desglose_vendedor(df_entregas, usuario):
-    """Obtiene el último detalle de sabores entregado y confirmado al vendedor."""
     if df_entregas.empty or "Tipo" not in df_entregas.columns:
         return ""
     filtro = df_entregas[
@@ -603,7 +796,6 @@ def construir_link_whatsapp(
 def construir_link_whatsapp_datos_transferencia(
     telefono_raw, cliente, total, ref_transfer="", producto=""
 ):
-    """Genera un link de WhatsApp listo para enviar la CLABE, monto exacto y concepto al cliente."""
     digitos = "".join(ch for ch in str(telefono_raw or "") if ch.isdigit())
     if len(digitos) == 10:
         digitos = "52" + digitos
