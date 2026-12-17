@@ -23,6 +23,7 @@ from config import (
 )
 from db_sheets import (
     obtener_df,
+    obtener_carta_dinamica,
     obtener_ventas_historial,
     normalizar_folio,
     generar_codigo_transferencia,
@@ -97,6 +98,10 @@ def render_tab_ventas(ctx):
     es_admin = ctx["es_admin"]
     es_produccion = ctx["es_produccion"]
     usuario_actual = ctx["user_name"]
+    carta_din = obtener_carta_dinamica()
+    sabores_activos = carta_din["activos"]
+    sabores_todos = carta_din["todos"]
+    precios_sabores = carta_din["precios"]
 
     if st.session_state.pop("reset_pos_flag", False):
         st.session_state["pos_cliente"] = ""
@@ -113,12 +118,12 @@ def render_tab_ventas(ctx):
         st.session_state["pos_tipo_pedido"] = "⚡ Venta Inmediata (De mi stock en mano)"
         st.session_state["pos_tx_id"] = datetime.datetime.now().strftime("%Y%m%d%H%M%S%f")
         st.session_state["pos_ref_transfer"] = generar_codigo_transferencia()
-        for s in SABORES_MENU:
+        for s in sabores_todos:
             st.session_state[f"qty_rol_{s}"] = 0
         for cf in SABORES_CAFE:
             st.session_state[f"qty_cafe_{cf}"] = 0
         st.session_state["qty_combos"] = 0
-        st.session_state["combo_rol_sel"] = SABORES_MENU[0]
+        st.session_state["combo_rol_sel"] = sabores_activos[0]
         st.session_state["combo_cafe_sel"] = SABORES_CAFE[0]
 
     if "pos_pago_con" not in st.session_state:
@@ -183,12 +188,13 @@ def render_tab_ventas(ctx):
         filas_sabor_global = [
             {
                 "Sabor": s,
-                "🏭 Bodega Central": resumen_stock["por_sabor_bodega"][s],
-                "🎒 En Manos del Equipo": resumen_stock["por_sabor_equipo"][s],
-                "📦 Por Confirmar": resumen_stock["por_sabor_transito"][s],
-                "🥐 Stock Total": resumen_stock["por_sabor_total"][s],
+                "Precio": f"${precios_sabores.get(s, PRECIO_PIEZA_DEFAULT):,.0f}",
+                "🏭 Bodega Central": resumen_stock["por_sabor_bodega"].get(s, 0),
+                "🎒 En Manos del Equipo": resumen_stock["por_sabor_equipo"].get(s, 0),
+                "📦 Por Confirmar": resumen_stock["por_sabor_transito"].get(s, 0),
+                "🥐 Stock Total": resumen_stock["por_sabor_total"].get(s, 0),
             }
-            for s in SABORES_MENU
+            for s in sabores_activos
         ]
         st.dataframe(pd.DataFrame(filas_sabor_global), use_container_width=True, hide_index=True)
 
@@ -261,35 +267,41 @@ def render_tab_ventas(ctx):
         else:
             fecha_entrega_encargo = ""
 
-        st.markdown("#### 🥐 Roles Individuales ($55 c/u)")
+        st.markdown("#### 🥐 Roles Individuales (Precios del Menú Activo)")
         cols_roles = st.columns(2)
         items_a_cobrar = []
-        for idx_r, sab in enumerate(SABORES_MENU):
+        for idx_r, sab in enumerate(sabores_activos):
+            precio_sab = float(precios_sabores.get(sab, PRECIO_PIEZA_DEFAULT))
             en_mano_s = mis_sabores_en_mano.get(sab, 0)
-            etiqueta_s = f"{sab.replace('Rol ', '')} (en mano: {en_mano_s})" if en_mano_s > 0 else sab.replace("Rol ", "")
+            sufijo_mano = f" • en mano: {en_mano_s}" if en_mano_s > 0 else ""
+            etiqueta_s = f"{sab.replace('Rol ', '')} (${precio_sab:,.0f}{sufijo_mano})"
             with (cols_roles[0] if idx_r % 2 == 0 else cols_roles[1]):
                 q_r = st.number_input(etiqueta_s, min_value=0, step=1, key=f"qty_rol_{sab}")
                 if q_r > 0:
                     items_a_cobrar.append({
                         "desc": sab,
                         "cant": int(q_r),
-                        "precio_unit": PRECIO_PIEZA_DEFAULT,
-                        "subtotal": float(q_r * PRECIO_PIEZA_DEFAULT),
+                        "precio_unit": precio_sab,
+                        "subtotal": float(q_r * precio_sab),
                         "roles": int(q_r),
                     })
 
-        with st.expander("☕ Promo Rol + Café ($95) y Cafés Individuales ($55)", expanded=False):
-            st.markdown("**Promo Combo: 1 Rol + 1 Café ($95)**")
+        with st.expander("☕ Promo Rol + Café (desde $95) y Cafés Individuales ($55)", expanded=False):
+            st.markdown("**Promo Combo: 1 Rol + 1 Café (base $95 + diferencia si es sabor premium)**")
             cc1, cc2, cc3 = st.columns([1.3, 1.3, 0.9])
-            c_rol_sel = cc1.selectbox("Rol del combo", SABORES_MENU, key="combo_rol_sel")
+            if st.session_state.get("combo_rol_sel") not in sabores_activos:
+                st.session_state["combo_rol_sel"] = sabores_activos[0]
+            c_rol_sel = cc1.selectbox("Rol del combo", sabores_activos, key="combo_rol_sel")
             c_cafe_sel = cc2.selectbox("Café del combo", SABORES_CAFE, key="combo_cafe_sel")
-            q_combo = cc3.number_input("Combos", min_value=0, step=1, key="qty_combos")
+            precio_rol_combo = float(precios_sabores.get(c_rol_sel, PRECIO_PIEZA_DEFAULT))
+            precio_combo_real = PRECIO_PROMO_COMBO + max(0.0, precio_rol_combo - PRECIO_PIEZA_DEFAULT)
+            q_combo = cc3.number_input(f"Combos (${precio_combo_real:,.0f})", min_value=0, step=1, key="qty_combos")
             if q_combo > 0:
                 items_a_cobrar.append({
                     "desc": f"Promo ({c_rol_sel} + {c_cafe_sel})",
                     "cant": int(q_combo),
-                    "precio_unit": PRECIO_PROMO_COMBO,
-                    "subtotal": float(q_combo * PRECIO_PROMO_COMBO),
+                    "precio_unit": precio_combo_real,
+                    "subtotal": float(q_combo * precio_combo_real),
                     "roles": int(q_combo),
                 })
 
@@ -918,7 +930,7 @@ def render_tab_entregas(ctx):
     es_admin = ctx["es_admin"]
     es_produccion = ctx["es_produccion"]
     usuario_actual = ctx["user_name"]
-
+    sabores_activos = obtener_carta_dinamica()["activos"]
     e_h1, e_h2 = st.columns([8, 1])
     e_h1.subheader("🤝 Requisiciones, Custodia, Cortesías y Pedidos Anticipados")
     with e_h2:
@@ -1096,7 +1108,7 @@ def render_tab_entregas(ctx):
                 st.caption("Desglosa cuántos roles de cada sabor se le entregan:")
                 sabores_entrega = {}
                 c_s1, c_s2 = st.columns(2)
-                for i_s, sab in enumerate(SABORES_MENU):
+                for i_s, sab in enumerate(sabores_activos):
                     disp_sab = resumen_stock["por_sabor_bodega"].get(sab, 0)
                     with (c_s1 if i_s % 2 == 0 else c_s2):
                         sabores_entrega[sab] = st.number_input(
@@ -1159,7 +1171,7 @@ def render_tab_entregas(ctx):
                 quien_cort = st.selectbox("¿De la custodia de quién sale?", list(EQUIPO_QUERROLLO.keys()), index=list(EQUIPO_QUERROLLO.keys()).index(usuario_actual)) if es_produccion else usuario_actual
                 if not es_produccion:
                     st.write(f"Vendedor: **{usuario_actual}**")
-                sabor_cort = st.selectbox("Sabor del rol dado de cortesía:", SABORES_MENU)
+                sabor_cort = st.selectbox("Sabor del rol dado de cortesía:", sabores_activos)
                 cant_cort = st.number_input("Roles dados como cortesía / degustación", min_value=1, step=1, value=1)
                 motivo_cort = st.text_input("¿A quién o por qué se regaló?", placeholder="Ej. Degustación maestros / promo")
                 if st.form_submit_button("🎁 REGISTRAR CORTESÍA (COSTO $0)", type="primary", use_container_width=True):
@@ -1202,7 +1214,7 @@ def render_tab_entregas(ctx):
                 st.caption("Indica cuántos roles de cada sabor regresan a Bodega Central:")
                 sabores_dev = {}
                 c_d1, c_d2 = st.columns(2)
-                for i_d, sab in enumerate(SABORES_MENU):
+                for i_d, sab in enumerate(sabores_activos):
                     with (c_d1 if i_d % 2 == 0 else c_d2):
                         sabores_dev[sab] = st.number_input(sab.replace("Rol ", ""), min_value=0, step=1, value=0, key=f"dev_{sab}")
                 if st.form_submit_button("📥 REGISTRAR DEVOLUCIÓN A COCINA", type="primary", use_container_width=True):
@@ -1235,7 +1247,7 @@ def render_tab_entregas(ctx):
                 quien_merma_r = st.selectbox("Vendedor:", list(EQUIPO_QUERROLLO.keys()), index=list(EQUIPO_QUERROLLO.keys()).index(usuario_actual)) if es_produccion else usuario_actual
                 if not es_produccion:
                     st.write(f"Vendedor: **{usuario_actual}**")
-                sabor_mr = st.selectbox("Sabor del rol dañado:", SABORES_MENU)
+                sabor_mr = st.selectbox("Sabor del rol dañado:", sabores_activos)
                 cant_mr = st.number_input("Roles dañados en traslado", min_value=1, step=1, value=1)
                 motivo_mr = st.text_input("Motivo obligatorio", placeholder="Ej. Se aplastó caja en traslado")
                 if st.form_submit_button("🗑️ REPORTAR MERMA EN RUTA", type="primary", use_container_width=True):
