@@ -12,13 +12,17 @@ from config import (
     HEX_CAFE,
     RECETA_MASA,
     INSUMOS_SEED_EXCEL,
+    PREPARACIONES_SEED,
+    CARTA_SABORES_SEED,
     CONFIG_COSTOS_OP_SEED,
     boton_info,
 )
 from db_sheets import (
     obtener_df,
     obtener_df_costeo,
+    obtener_df_preparaciones,
     obtener_recursos_costeo,
+    obtener_sheet_preparaciones,
     normalizar_texto,
     buscar_columna,
     sincronizar_semillas_insumos_excel,
@@ -48,11 +52,11 @@ def cargar_config_operativa_dict(df_cfg):
                 cfg[k] = _to_float(r["Valor"], cfg.get(k, 0.0))
     return cfg
 
-
-def construir_catalogo_insumos(df_inv):
+def construir_catalogo_insumos(df_inv, df_prep=None):
     """
-    Construye el catálogo maestro normalizado combinando Google Sheets (Inventario)
-    con los precios semilla de tu Excel si alguna fila todavía no tiene precio en Sheets.
+    Construye el catálogo maestro normalizado combinando Google Sheets (Inventario),
+    semillas del Excel y Preparaciones caseras (ej. Crocante Dubai y Crema de Pistache Dubai)
+    cuyo costo por gramo se calcula automáticamente con los precios actuales de sus ingredientes.
     """
     semillas_map = {normalizar_texto(it["Producto"]): it for it in INSUMOS_SEED_EXCEL}
     catalogo = {}
@@ -136,7 +140,95 @@ def construir_catalogo_insumos(df_inv):
                 "en_sheet": False,
             }
 
+    # 3. Calculamos e inyectamos Preparaciones / Sub-recetas de Toppings (ej. Pistache Dubai)
+    res_prep = calcular_preparaciones_toppings(df_prep, catalogo)
+    for prep_nom, p_data in res_prep["resumen"].items():
+        clave_p = normalizar_texto(prep_nom)
+        catalogo[clave_p] = {
+            "nombre": prep_nom,
+            "stock": 0.0,
+            "unidad": "g",
+            "categoria": "Preparaciones",
+            "proveedor": "Hecho en Cocina (Sub-receta)",
+            "unidad_compra": "lote",
+            "precio_presentacion": p_data["costo_lote"],
+            "contenido_presentacion": p_data["rendimiento_g"],
+            "costo_unitario": p_data["costo_por_g"],
+            "peso_equiv_g": 1.0,
+            "stock_minimo": 0.0,
+            "es_critico": False,
+            "en_sheet": True,
+        }
+
     return catalogo
+
+
+def calcular_preparaciones_toppings(df_prep, catalogo_base):
+    """
+    Calcula costo por lote y costo exacto por gramo de cada Preparación casera
+    (ej. Crocante Dubai, Crema de Pistache Dubai) a partir de los precios reales del catálogo.
+    """
+    resumen = {}
+    detalle = []
+
+    if df_prep is None or df_prep.empty:
+        filas_fuente = [
+            {
+                "Preparacion": p[0], "Rendimiento_g": p[1],
+                "Ingrediente": p[2], "Cantidad": p[3], "Unidad": p[4],
+            }
+            for p in PREPARACIONES_SEED
+        ]
+    else:
+        filas_fuente = df_prep.to_dict("records")
+
+    for r in filas_fuente:
+        prep = str(r.get("Preparacion", "")).strip()
+        ing = str(r.get("Ingrediente", "")).strip()
+        cant = _to_float(r.get("Cantidad", 0.0))
+        uni = str(r.get("Unidad", "g")).strip() or "g"
+        rend = _to_float(r.get("Rendimiento_g", 0.0))
+        if not prep or not ing or cant <= 0:
+            continue
+
+        info_ing = catalogo_base.get(normalizar_texto(ing), {})
+        cu = info_ing.get("costo_unitario", 0.0)
+        peso_eq = info_ing.get("peso_equiv_g", 1.0)
+        peso_g = cant * peso_eq if normalizar_texto(uni) in ["pz", "pza"] else cant
+        costo_linea = cant * cu
+
+        if prep not in resumen:
+            resumen[prep] = {
+                "preparacion": prep,
+                "rendimiento_g": rend,
+                "peso_crudo_g": 0.0,
+                "costo_lote": 0.0,
+                "costo_por_g": 0.0,
+                "ingredientes_n": 0,
+            }
+        if rend > 0:
+            resumen[prep]["rendimiento_g"] = rend
+        resumen[prep]["peso_crudo_g"] += peso_g
+        resumen[prep]["costo_lote"] += costo_linea
+        resumen[prep]["ingredientes_n"] += 1
+
+        detalle.append({
+            "Preparación": prep,
+            "Ingrediente": ing,
+            "Cantidad": cant,
+            "Unidad": uni,
+            "Costo Unit. ($)": round(cu, 4),
+            "Costo en Receta ($)": round(costo_linea, 2),
+        })
+
+    for p_data in resumen.values():
+        rend_ef = p_data["rendimiento_g"] if p_data["rendimiento_g"] > 0 else max(1.0, p_data["peso_crudo_g"])
+        p_data["rendimiento_g"] = round(rend_ef, 1)
+        p_data["peso_crudo_g"] = round(p_data["peso_crudo_g"], 1)
+        p_data["costo_lote"] = round(p_data["costo_lote"], 2)
+        p_data["costo_por_g"] = round(p_data["costo_lote"] / rend_ef, 6)
+
+    return {"resumen": resumen, "detalle": detalle}
 
 
 def calcular_receta_base(df_receta, catalogo, gramaje_porcion=GRAMAJE_PORCION_DEFAULT, modo_conservador="panadero", merma_pct=10.0):
@@ -410,6 +502,7 @@ def calcular_carta_sabores(df_carta, res_base, catalogo, costo_empaque_rol, var_
         if not sabor:
             continue
         activo = str(r.get("Activo", "SI")).strip().upper() == "SI"
+        tipo_menu = str(r.get("Tipo_Menu", "Base")).strip() or "Base"
         usa_frosting = str(r.get("Usa_Frosting_Base", "SI")).strip().upper() == "SI"
         merma_top_pct = _to_float(r.get("Merma_Topping_Pct", 6.0), 6.0)
         precio_most = _to_float(r.get("Precio_Mostrador", 55.0), 55.0)
@@ -462,6 +555,7 @@ def calcular_carta_sabores(df_carta, res_base, catalogo, costo_empaque_rol, var_
         filas.append({
             "Sabor": sabor,
             "Activo": activo,
+            "Tipo_Menu": tipo_menu,
             "Usa_Frosting": usa_frosting,
             "Toppings_Lista": toppings,
             "Toppings": ", ".join(desc_top) if desc_top else "Solo Rol Base",
@@ -500,13 +594,14 @@ def obtener_resumen_motor_costeo():
     para calcular COGS_Real en cada venta del POS y Costo_Merma_Real en Cocina/Ruta.
     """
     df_inv = obtener_df("Inventario")
+    df_prep = obtener_df_preparaciones()
     df_receta = obtener_df_costeo("Recetas_Base")
     df_carta = obtener_df_costeo("Carta_Sabores")
     df_empaques = obtener_df_costeo("Empaques_Reglas")
     df_cfg_op = obtener_df_costeo("Config_Costos_Op")
 
     cfg = cargar_config_operativa_dict(df_cfg_op)
-    catalogo = construir_catalogo_insumos(df_inv)
+    catalogo = construir_catalogo_insumos(df_inv, df_prep)
     gramaje = cfg.get("gramaje_porcion_g", GRAMAJE_PORCION_DEFAULT)
     res_base = calcular_receta_base(df_receta, catalogo, gramaje_porcion=gramaje, modo_conservador="panadero")
     res_op = calcular_costos_operativos(cfg, porciones_lote=res_base["porciones_vendibles"])
@@ -661,22 +756,30 @@ def _render_resumen_estilo_excel(carta_real, carta_cons, res_base, res_op, costo
     pe_roles_cons = math.ceil(gastos_fijos_mes / mc_porcion_cons) if mc_porcion_cons > 0 else 0
 
     with c_info:
+        estado_sabor_txt = "🟢 ACTIVO en POS" if sr.get("Activo", True) else "⏸️ INACTIVO (Temporada)"
+        tipo_sabor_txt = sr.get("Tipo_Menu", "Base")
         st.caption(
-            f"**{sabor_vista}** • Rinde: **{res_base['peso_total_g']:,.0f} g** ÷ **{cfg.get('gramaje_porcion_g', 125):g} g** = "
-            f"**{porciones} porciones** | Precio Mostrador: **${precio_most:,.2f}** | "
-            f"Precio DiDi exacto (inversa): **${precio_didi_inv:,.2f}** *(ref. x1.30: ${precio_didi_ref:,.2f})*"
+            f"**{sabor_vista}** ({tipo_sabor_txt} • {estado_sabor_txt}) • Rinde: **{res_base['peso_total_g']:,.0f} g** ÷ **{cfg.get('gramaje_porcion_g', 125):g} g** = "
+            f"**{porciones} porciones** | **Precio Mostrador: ${precio_most:,.2f}** | "
+            f"Precio DiDi exacto: **${precio_didi_inv:,.2f}** *(ref. x1.30: ${precio_didi_ref:,.2f})*"
         )
 
-    # Fila 1 de tarjetas grandes (Los números que siempre consultas primero)
+    # Fila 1 de tarjetas grandes (Precio de venta visible primero + Costo + Margen + Equilibrio)
     e1, e2, e3, e4, e5 = st.columns(5)
-    e1.metric("🥐 Costo Variable x Rol (Real)", f"${costo_porcion_real:,.2f}", delta=f"Con recargo: ${costo_porcion_cons:,.2f}", delta_color="off")
-    e2.metric("💵 Margen Contrib. (Real)", f"${mc_porcion_real:,.2f}", delta=f"{margen_real_pct:.1f}% libre p/ fijos y ganancia", delta_color="off")
-    e3.metric("🛡️ Margen Contrib. (Recargo)", f"${mc_porcion_cons:,.2f}", delta=f"{margen_cons_pct:.1f}% con colchón", delta_color="off")
-    e4.metric("⚖️ Punto de Equilibrio", f"{pe_roles_real} roles/mes", delta=f"Cubre ${gastos_fijos_mes:,.0f} de fijos", delta_color="off")
-    e5.metric("🛒 Inversión Inicial Paquetes", f"${res_base['inversion_paquetes_unicos']:,.2f}", delta="Paquetes únicos s/duplicar", delta_color="off")
+    e1.metric("🏷️ Precio Venta Mostrador", f"${precio_most:,.2f}", delta=f"DiDi sugerido: ${precio_didi_inv:,.2f}", delta_color="off")
+    e2.metric("🥐 Costo Variable x Rol (Real)", f"${costo_porcion_real:,.2f}", delta=f"Con recargo: ${costo_porcion_cons:,.2f}", delta_color="off")
+    e3.metric("💵 Ganancia / Rol (Real)", f"${mc_porcion_real:,.2f}", delta=f"{margen_real_pct:.1f}% margen contribución", delta_color="off")
+    e4.metric("🛡️ Ganancia / Rol (Recargo)", f"${mc_porcion_cons:,.2f}", delta=f"{margen_cons_pct:.1f}% con colchón", delta_color="off")
+    e5.metric("⚖️ Punto de Equilibrio", f"{pe_roles_real} roles/mes", delta=f"Cubre ${gastos_fijos_mes:,.0f} de fijos", delta_color="off")
 
     # Tabla comparativa exacta estilo encabezado Excel (sin contaminar receta con fijos)
     tabla_excel = pd.DataFrame([
+        {
+            "Concepto (Costeo Variable)": "🏷️ Precio de Venta Mostrador (1 Rol)",
+            "Escenario Conservador (c/ Recargo)": f"${precio_most:,.2f}",
+            "Escenario Real (Contable)": f"${precio_most:,.2f}",
+            "Referencia / Nota": f"Venta del lote completo ({porciones} pzas): ${venta_lote:,.2f}",
+        },
         {
             "Concepto (Costeo Variable)": "Costo Variable del Lote (Insumos + Empaque + Horneo/MO)",
             "Escenario Conservador (c/ Recargo)": f"${costo_lote_cons_full:,.2f}",
@@ -724,6 +827,7 @@ def _render_resumen_estilo_excel(carta_real, carta_cons, res_base, res_op, costo
 def render_tab_costeo(ctx):
     sheet_inv = ctx["sheet_inv"]
     sheet_recetas, sheet_carta, sheet_empaques, sheet_cfg_op = obtener_recursos_costeo()
+    sheet_prep = obtener_sheet_preparaciones()
 
     h1, h2 = st.columns([8, 1])
     h1.subheader("🧮 Motor de Costeo Integral, Recetas y Centro de Costos (CFO)")
@@ -735,16 +839,16 @@ def render_tab_costeo(ctx):
         )
 
     df_inv = obtener_df("Inventario")
+    df_prep = obtener_df_preparaciones()
     df_receta = obtener_df_costeo("Recetas_Base")
     df_carta = obtener_df_costeo("Carta_Sabores")
     df_empaques = obtener_df_costeo("Empaques_Reglas")
     df_cfg_op = obtener_df_costeo("Config_Costos_Op")
 
     cfg = cargar_config_operativa_dict(df_cfg_op)
-    catalogo = construir_catalogo_insumos(df_inv)
-
-    # Interruptor global de escenario de costeo para análisis de precios
-    c_mod1, c_mod2, c_mod3 = st.columns([1.8, 1.4, 1.3])
+    catalogo_sin_prep = construir_catalogo_insumos(df_inv, df_prep=pd.DataFrame())
+    catalogo = construir_catalogo_insumos(df_inv, df_prep=df_prep)
+    res_prep = calcular_preparaciones_toppings(df_prep, catalogo_sin_prep)
     escenario_sel = c_mod1.radio(
         "⚖️ Escenario de Costeo para Análisis de Precios:",
         ["Costo Real (Contable)", "Costo Conservador (Recargo Panadero)", "Costo Conservador (% Merma)"],
@@ -858,7 +962,7 @@ def render_tab_costeo(ctx):
 
         filtro_cat = st.radio(
             "Filtrar catálogo:",
-            ["Todos", "Insumos", "Toppings", "Desechables"],
+            ["Todos", "Insumos", "Toppings", "Preparaciones", "Desechables"],
             horizontal=True,
             key="cfo_filtro_cat_ins",
         )
@@ -934,97 +1038,207 @@ def render_tab_costeo(ctx):
                     st.rerun()
 
     # ==========================================================
-    # SUB-TAB 2: RECETA BASE POR SUB-RECETAS + DOBLE ESCENARIO
-    # ==========================================================
-    with subtabs[1]:
-        st.markdown("#### 🥐 Receta Base del Rol por Sub-recetas (Masa + Relleno + Frosting)")
-        sc1, sc2, sc3, sc4 = st.columns(4)
-        sc1.metric("🥣 Masa", f"${res_base['subtotales']['Masa']['costo_real']:,.2f}", delta=f"{res_base['subtotales']['Masa']['peso_g']:,.0f} g", delta_color="off")
-        sc2.metric("🍯 Relleno", f"${res_base['subtotales']['Relleno']['costo_real']:,.2f}", delta=f"{res_base['subtotales']['Relleno']['peso_g']:,.0f} g", delta_color="off")
-        sc3.metric("🧁 Frosting", f"${res_base['subtotales']['Frosting']['costo_real']:,.2f}", delta=f"{res_base['subtotales']['Frosting']['peso_g']:,.0f} g", delta_color="off")
-        sc4.metric(
-            "⚖️ Rendimiento Real",
-            f"{res_base['porciones_vendibles']} roles",
-            delta=f"FLOOR({res_base['peso_total_g']:,.0f}g / {gramaje_actual:g}g)",
-            delta_color="off",
-        )
-
-        st.dataframe(pd.DataFrame(res_base["filas"]), use_container_width=True, hide_index=True)
-
-        st.markdown("#### 📊 Inversión de Paquetes (Sin Duplicar Ingredientes) y Rendimiento por Lote")
-        st.caption(
-            f"Agrupa ingredientes repetidos entre Masa, Relleno y Frosting (ej. Mantequilla = 210 g total, Vainilla = 37 ml total). "
-            f"**Inversión inicial de paquetes únicos:** **${res_base['inversion_paquetes_unicos']:,.2f}**"
-        )
-        st.dataframe(pd.DataFrame(res_base["lista_compras"]), use_container_width=True, hide_index=True)
-
-        with st.expander("✏️ Editar ingredientes de la Receta Base (Masa / Relleno / Frosting)"):
-            df_rec_ed = df_receta.copy() if not df_receta.empty else pd.DataFrame(columns=["ID", "Producto_Base", "Subreceta", "Ingrediente", "Cantidad", "Unidad"])
-            if not df_rec_ed.empty:
-                df_rec_ed["Cantidad"] = df_rec_ed["Cantidad"].apply(_to_float)
-            edited_rec = st.data_editor(
-                df_rec_ed,
-                num_rows="dynamic",
-                use_container_width=True,
-                column_config={
-                    "Subreceta": st.column_config.SelectboxColumn("Subreceta", options=["Masa", "Relleno", "Frosting"], required=True),
-                    "Unidad": st.column_config.SelectboxColumn("Unidad", options=["g", "ml", "pz"], required=True),
-                    "Cantidad": st.column_config.NumberColumn("Cantidad", min_value=0.0, step=1.0),
-                },
-                key="editor_receta_base",
-            )
-            if st.button("💾 GUARDAR CAMBIOS DE RECETA BASE", type="primary"):
-                filas_out = []
-                for idx_r, row_r in edited_rec.iterrows():
-                    ing_r = str(row_r.get("Ingrediente", "")).strip()
-                    if not ing_r:
-                        continue
-                    id_r = str(row_r.get("ID", f"R{idx_r+1:02d}")).strip() or f"R{idx_r+1:02d}"
-                    pb_r = str(row_r.get("Producto_Base", PRODUCTO_BASE)).strip() or PRODUCTO_BASE
-                    sub_r = str(row_r.get("Subreceta", "Masa")).strip() or "Masa"
-                    cant_r = _to_float(row_r.get("Cantidad", 0.0))
-                    uni_r = str(row_r.get("Unidad", "g")).strip() or "g"
-                    filas_out.append([id_r, pb_r, sub_r, ing_r, cant_r, uni_r])
-                reemplazar_hoja_completa(
-                    sheet_recetas,
-                    ["ID", "Producto_Base", "Subreceta", "Ingrediente", "Cantidad", "Unidad"],
-                    filas_out,
-                )
-                st.cache_data.clear()
-                st.success("✅ Receta Base actualizada en Google Sheets.")
-                st.rerun()
-
-    # ==========================================================
-    # SUB-TAB 3: CARTA MODULAR DE SABORES Y TOPPINGS
+    # SUB-TAB 3: CARTA MODULAR DE SABORES, TEMPORADA Y PREPARACIONES DUBAI
     # ==========================================================
     with subtabs[2]:
-        st.markdown("#### ✨ Carta Modular de 10 Sabores (Sin Duplicar la Receta Base)")
-        st.caption(
-            "Fórmula Variable (sin fijos mensuales): `Costo_Variable = Rol_Base(usa_frosting) + Toppings(c/merma) + Empaque + Gas/Horneo (+ MO opcional)`"
+        def _guardar_carta_lista(lista_sabores):
+            filas_out = []
+            for s_it in lista_sabores:
+                filas_out.append([
+                    s_it["Sabor"],
+                    "SI" if s_it["Activo"] else "NO",
+                    s_it.get("Tipo_Menu", "Base"),
+                    "SI" if s_it["Usa_Frosting"] else "NO",
+                    json.dumps(s_it["Toppings_Lista"], ensure_ascii=False),
+                    round(float(s_it["Merma Top (%)"]), 2),
+                    round(float(s_it["Precio Mostrador ($)"]), 2),
+                    round(float(s_it["Margen Meta (%)"]), 2),
+                    round(float(s_it["Comisión DiDi (%)"]), 2),
+                    round(float(s_it["Comisión Uber (%)"]), 2),
+                ])
+            reemplazar_hoja_completa(
+                sheet_carta,
+                [
+                    "Sabor", "Activo", "Tipo_Menu", "Usa_Frosting_Base", "Toppings_JSON",
+                    "Merma_Topping_Pct", "Precio_Mostrador", "Margen_Meta_Pct",
+                    "Comision_DiDi_Pct", "Comision_Uber_Pct",
+                ],
+                filas_out,
+            )
+
+        st.markdown("#### ✨ Carta Modular de Sabores (Menú Base + Sabores de Temporada)")
+        c_top_btn1, c_top_btn2 = st.columns([2.2, 1.3])
+        c_top_btn1.caption(
+            "Los sabores marcados como **Activo = SI** aparecen automáticamente en el **Punto de Venta, Cocina y Entregas** con su precio real."
         )
+        if c_top_btn2.button("🔄 Cargar Menú Actual (5 Sabores + Pistache Dubai)", use_container_width=True, help="Actualiza tu Carta_Sabores a los 5 sabores activos (Clásico, Nutella Queso de Bola, Pistache Dubai, Dulce de Leche con Nuez, Oreo) y deja los demás como Temporada inactivos."):
+            reemplazar_hoja_completa(
+                sheet_carta,
+                [
+                    "Sabor", "Activo", "Tipo_Menu", "Usa_Frosting_Base", "Toppings_JSON",
+                    "Merma_Topping_Pct", "Precio_Mostrador", "Margen_Meta_Pct",
+                    "Comision_DiDi_Pct", "Comision_Uber_Pct",
+                ],
+                [list(c) for c in CARTA_SABORES_SEED],
+            )
+            st.cache_data.clear()
+            st.success("✅ Carta actualizada a los 5 sabores Base + sabores de Temporada.")
+            st.rerun()
+
         if carta_calc:
             cols_ver = [
-                "Sabor", "Usa_Frosting", "Toppings", "Costo Base ($)",
-                "Costo Toppings ($)", "Empaque ($)", "Var. Horneo/MO ($)",
-                "Costo Variable ($)", "Precio Mostrador ($)", "Margen Contrib. ($)", "Margen Actual (%)",
+                "Sabor", "Tipo_Menu", "Activo", "Precio Mostrador ($)",
+                "Costo Base ($)", "Costo Toppings ($)", "Empaque ($)",
+                "Costo Variable ($)", "Margen Contrib. ($)", "Margen Actual (%)", "Toppings",
             ]
             st.dataframe(pd.DataFrame(carta_calc)[cols_ver], use_container_width=True, hide_index=True)
 
-        st.markdown("#### 🛠️ Configurar Toppings, Frosting y Precios de un Sabor")
+        # --- ACCIONES RÁPIDAS EN 2 COLUMNAS: CREAR SABOR NUEVO Y ROTAR TEMPORADA ---
+        col_new_s, col_rot_s = st.columns(2)
+        toppings_disponibles = sorted([
+            d["nombre"] for d in catalogo.values()
+            if normalizar_texto(d["categoria"]) in ["toppings", "insumos", "preparaciones"]
+        ])
+
+        with col_new_s:
+            with st.expander("➕ Crear Nuevo Sabor en 10 segundos (Base o Temporada)", expanded=False):
+                with st.form("form_nuevo_sabor_facil"):
+                    ns_nom = st.text_input("Nombre del nuevo sabor:", placeholder="Ej. Rol Mazapán o Rol Matcha")
+                    ns_c1, ns_c2 = st.columns(2)
+                    ns_tipo = ns_c1.selectbox("Tipo de Menú:", ["Temporada", "Base"])
+                    ns_precio = ns_c2.number_input("Precio Mostrador ($):", min_value=1.0, step=5.0, value=60.0)
+                    ns_c3, ns_c4 = st.columns(2)
+                    ns_frost = ns_c3.checkbox("Lleva Frosting Base", value=True)
+                    ns_act = ns_c4.checkbox("Activar hoy mismo en POS", value=True)
+                    ns_top1 = st.selectbox("Topping principal (opcional):", ["-- Sin topping (lo agrego después) --"] + toppings_disponibles)
+                    ns_c5, ns_c6 = st.columns(2)
+                    ns_q1 = ns_c5.number_input("Cantidad topping (g / ml / pz):", min_value=0.0, step=1.0, value=20.0)
+                    ns_u1 = ns_c6.selectbox("Unidad topping:", ["g", "ml", "pz"])
+
+                    if st.form_submit_button("✨ AGREGAR SABOR AL MENÚ", type="primary", use_container_width=True):
+                        nom_limpio = ns_nom.strip()
+                        if not nom_limpio:
+                            st.error("Escribe el nombre del nuevo sabor.")
+                        else:
+                            if not nom_limpio.lower().startswith("rol "):
+                                nom_limpio = f"Rol {nom_limpio}"
+                            ya_existe = any(normalizar_texto(x["Sabor"]) == normalizar_texto(nom_limpio) for x in carta_calc)
+                            if ya_existe:
+                                st.error(f"Ya existe un sabor llamado '{nom_limpio}'. Edítalo abajo.")
+                            else:
+                                lista_t_new = []
+                                if ns_top1 != "-- Sin topping (lo agrego después) --" and ns_q1 > 0:
+                                    lista_t_new.append({"insumo": ns_top1, "cantidad": float(ns_q1), "unidad": ns_u1})
+                                nueva_lista = list(carta_calc) + [{
+                                    "Sabor": nom_limpio,
+                                    "Activo": ns_act,
+                                    "Tipo_Menu": ns_tipo,
+                                    "Usa_Frosting": ns_frost,
+                                    "Toppings_Lista": lista_t_new,
+                                    "Merma Top (%)": 6.0,
+                                    "Precio Mostrador ($)": float(ns_precio),
+                                    "Margen Meta (%)": 60.0,
+                                    "Comisión DiDi (%)": 30.0,
+                                    "Comisión Uber (%)": 30.0,
+                                }]
+                                _guardar_carta_lista(nueva_lista)
+                                st.cache_data.clear()
+                                st.success(f"✅ '{nom_limpio}' agregado (${ns_precio:,.0f}). Ya aparece en tu POS y Cocina.")
+                                st.rerun()
+
+        with col_rot_s:
+            with st.expander("🔄 Prender / Apagar Sabores de la Semana (Rotación Rápida)", expanded=False):
+                st.caption("Marca los sabores que sí venderán esta semana y guarda en 1 clic:")
+                with st.form("form_rotacion_rapida"):
+                    estados_rot = {}
+                    for s_it in carta_calc:
+                        etiq_r = f"{s_it['Sabor']} — ${s_it['Precio Mostrador ($)']:,.0f} ({s_it.get('Tipo_Menu', 'Base')})"
+                        estados_rot[s_it["Sabor"]] = st.checkbox(etiq_r, value=bool(s_it["Activo"]), key=f"rot_chk_{s_it['Sabor']}")
+                    if st.form_submit_button("💾 ACTUALIZAR MENÚ ACTIVO EN POS", type="primary", use_container_width=True):
+                        nueva_lista_r = []
+                        for s_it in carta_calc:
+                            copia_s = dict(s_it)
+                            copia_s["Activo"] = estados_rot[s_it["Sabor"]]
+                            nueva_lista_r.append(copia_s)
+                        _guardar_carta_lista(nueva_lista_r)
+                        st.cache_data.clear()
+                        st.success("✅ Menú activo actualizado en POS, Cocina y Entregas.")
+                        st.rerun()
+
+        # --- SUB-RECETAS DE PREPARACIONES / TOPPINGS CASEROS (EJ. PISTACHE DUBAI) ---
+        st.divider()
+        with st.expander("🧪 Sub-recetas de Toppings Caseros (Crocante Dubai, Crema de Pistache y más)", expanded=False):
+            st.caption(
+                "Arma aquí cualquier crema, ganache o crocante hecho en cocina. Su **costo por gramo** se calcula solo con tus precios del Inventario "
+                "y queda disponible en la lista de toppings para cualquier rol."
+            )
+            if res_prep["resumen"]:
+                cols_p_kpi = st.columns(min(4, len(res_prep["resumen"])))
+                for idx_pk, (_, pd_item) in enumerate(res_prep["resumen"].items()):
+                    cols_p_kpi[idx_pk % len(cols_p_kpi)].metric(
+                        f"🧪 {pd_item['preparacion']}",
+                        f"${pd_item['costo_por_g']:.4f} / g",
+                        delta=f"Lote: ${pd_item['costo_lote']:,.2f} ({pd_item['rendimiento_g']:g} g)",
+                        delta_color="off",
+                    )
+                st.dataframe(pd.DataFrame(res_prep["detalle"]), use_container_width=True, hide_index=True)
+
+            st.markdown("**✏️ Editar o agregar preparaciones (cambia gramos o rendimiento horneado en vivo):**")
+            df_prep_ed = df_prep.copy() if not df_prep.empty else pd.DataFrame(
+                PREPARACIONES_SEED, columns=["Preparacion", "Rendimiento_g", "Ingrediente", "Cantidad", "Unidad"]
+            )
+            df_prep_ed["Rendimiento_g"] = df_prep_ed["Rendimiento_g"].apply(_to_float)
+            df_prep_ed["Cantidad"] = df_prep_ed["Cantidad"].apply(_to_float)
+            insumos_para_prep = sorted([
+                d["nombre"] for d in catalogo_sin_prep.values()
+                if normalizar_texto(d["categoria"]) in ["insumos", "toppings"]
+            ])
+            edited_prep = st.data_editor(
+                df_prep_ed,
+                num_rows="dynamic",
+                use_container_width=True,
+                column_config={
+                    "Preparacion": st.column_config.TextColumn("Nombre Preparación", required=True),
+                    "Rendimiento_g": st.column_config.NumberColumn("Rendimiento Neto (g)", min_value=1.0, step=5.0, required=True),
+                    "Ingrediente": st.column_config.SelectboxColumn("Ingrediente", options=insumos_para_prep, required=True),
+                    "Cantidad": st.column_config.NumberColumn("Cantidad", min_value=0.1, step=1.0, required=True),
+                    "Unidad": st.column_config.SelectboxColumn("Unidad", options=["g", "ml", "pz"], required=True),
+                },
+                key="editor_preparaciones_toppings",
+            )
+            if st.button("💾 GUARDAR SUB-RECETAS DE PREPARACIONES", type="primary"):
+                filas_prep_out = []
+                for _, rp in edited_prep.iterrows():
+                    p_nom = str(rp.get("Preparacion", "")).strip()
+                    i_nom = str(rp.get("Ingrediente", "")).strip()
+                    q_p = _to_float(rp.get("Cantidad", 0.0))
+                    r_p = _to_float(rp.get("Rendimiento_g", 100.0), 100.0)
+                    u_p = str(rp.get("Unidad", "g")).strip() or "g"
+                    if p_nom and i_nom and q_p > 0:
+                        filas_prep_out.append([p_nom, round(r_p, 1), i_nom, round(q_p, 2), u_p])
+                reemplazar_hoja_completa(
+                    sheet_prep,
+                    ["Preparacion", "Rendimiento_g", "Ingrediente", "Cantidad", "Unidad"],
+                    filas_prep_out,
+                )
+                st.cache_data.clear()
+                st.success("✅ Preparaciones actualizadas y costos recalculados.")
+                st.rerun()
+
+        st.divider()
+        st.markdown("#### 🛠️ Editar Toppings, Precio y Parámetros de un Sabor")
         sabores_lista_c = [s["Sabor"] for s in carta_calc]
         if sabores_lista_c:
             sabor_ed_sel = st.selectbox("Elige el sabor a editar:", sabores_lista_c, key="cfo_sel_sabor_ed")
             datos_s = next(s for s in carta_calc if s["Sabor"] == sabor_ed_sel)
 
-            toppings_disponibles = sorted([
-                d["nombre"] for d in catalogo.values()
-                if normalizar_texto(d["categoria"]) in ["toppings", "insumos"]
-            ])
-
-            c_s1, c_s2, c_s3 = st.columns(3)
-            s_activo = c_s1.checkbox("Sabor Activo en Menú", value=datos_s["Activo"], key=f"s_act_{sabor_ed_sel}")
+            c_s1, c_s2, c_s3, c_s_tipo = st.columns(4)
+            s_activo = c_s1.checkbox("Sabor Activo en POS", value=datos_s["Activo"], key=f"s_act_{sabor_ed_sel}")
             s_frosting = c_s2.checkbox("Lleva Frosting Base", value=datos_s["Usa_Frosting"], key=f"s_fr_{sabor_ed_sel}")
-            s_merma_t = c_s3.number_input("Merma de Topping (%) — manga/espátula", min_value=0.0, max_value=50.0, step=1.0, value=float(datos_s["Merma Top (%)"]), key=f"s_mt_{sabor_ed_sel}")
+            s_merma_t = c_s3.number_input("Merma Topping (%)", min_value=0.0, max_value=50.0, step=1.0, value=float(datos_s["Merma Top (%)"]), key=f"s_mt_{sabor_ed_sel}")
+            tipos_opts = ["Base", "Temporada"]
+            idx_tm = tipos_opts.index(datos_s.get("Tipo_Menu", "Base")) if datos_s.get("Tipo_Menu", "Base") in tipos_opts else 0
+            s_tipo_m = c_s_tipo.selectbox("Tipo de Menú", tipos_opts, index=idx_tm, key=f"s_tm_{sabor_ed_sel}")
 
             c_s4, c_s5, c_s6, c_s7 = st.columns(4)
             s_precio = c_s4.number_input("Precio Mostrador ($)", min_value=1.0, step=1.0, value=float(datos_s["Precio Mostrador ($)"]), key=f"s_pr_{sabor_ed_sel}")
@@ -1032,7 +1246,7 @@ def render_tab_costeo(ctx):
             s_didi = c_s6.number_input("Comisión DiDi (%)", min_value=0.0, max_value=50.0, step=1.0, value=float(datos_s["Comisión DiDi (%)"]), key=f"s_dd_{sabor_ed_sel}")
             s_uber = c_s7.number_input("Comisión Uber (%)", min_value=0.0, max_value=50.0, step=1.0, value=float(datos_s["Comisión Uber (%)"]), key=f"s_ub_{sabor_ed_sel}")
 
-            st.caption(f"Toppings de **{sabor_ed_sel}** (agrega o quita filas directamente):")
+            st.caption(f"Toppings / Preparaciones de **{sabor_ed_sel}** (agrega o quita filas directamente):")
             df_top_init = pd.DataFrame(datos_s["Toppings_Lista"]) if datos_s["Toppings_Lista"] else pd.DataFrame(columns=["insumo", "cantidad", "unidad"])
             if not df_top_init.empty:
                 df_top_init["cantidad"] = df_top_init["cantidad"].apply(_to_float)
@@ -1041,7 +1255,7 @@ def render_tab_costeo(ctx):
                 num_rows="dynamic",
                 use_container_width=True,
                 column_config={
-                    "insumo": st.column_config.SelectboxColumn("Insumo / Topping", options=toppings_disponibles, required=True),
+                    "insumo": st.column_config.SelectboxColumn("Insumo / Topping / Preparación", options=toppings_disponibles, required=True),
                     "cantidad": st.column_config.NumberColumn("Cantidad x Rol", min_value=0.0, step=1.0, required=True),
                     "unidad": st.column_config.SelectboxColumn("Unidad", options=["g", "ml", "pz"], required=True),
                 },
@@ -1057,43 +1271,26 @@ def render_tab_costeo(ctx):
                     if ins_t and q_t > 0:
                         nuevos_tops.append({"insumo": ins_t, "cantidad": q_t, "unidad": u_t})
 
-                filas_carta_out = []
+                lista_act_ed = []
                 for s_item in carta_calc:
                     if s_item["Sabor"] == sabor_ed_sel:
-                        filas_carta_out.append([
-                            sabor_ed_sel,
-                            "SI" if s_activo else "NO",
-                            "SI" if s_frosting else "NO",
-                            json.dumps(nuevos_tops, ensure_ascii=False),
-                            round(s_merma_t, 2),
-                            round(s_precio, 2),
-                            round(s_margen, 2),
-                            round(s_didi, 2),
-                            round(s_uber, 2),
-                        ])
+                        lista_act_ed.append({
+                            "Sabor": sabor_ed_sel,
+                            "Activo": s_activo,
+                            "Tipo_Menu": s_tipo_m,
+                            "Usa_Frosting": s_frosting,
+                            "Toppings_Lista": nuevos_tops,
+                            "Merma Top (%)": s_merma_t,
+                            "Precio Mostrador ($)": s_precio,
+                            "Margen Meta (%)": s_margen,
+                            "Comisión DiDi (%)": s_didi,
+                            "Comisión Uber (%)": s_uber,
+                        })
                     else:
-                        filas_carta_out.append([
-                            s_item["Sabor"],
-                            "SI" if s_item["Activo"] else "NO",
-                            "SI" if s_item["Usa_Frosting"] else "NO",
-                            json.dumps(s_item["Toppings_Lista"], ensure_ascii=False),
-                            s_item["Merma Top (%)"],
-                            s_item["Precio Mostrador ($)"],
-                            s_item["Margen Meta (%)"],
-                            s_item["Comisión DiDi (%)"],
-                            s_item["Comisión Uber (%)"],
-                        ])
-                reemplazar_hoja_completa(
-                    sheet_carta,
-                    [
-                        "Sabor", "Activo", "Usa_Frosting_Base", "Toppings_JSON",
-                        "Merma_Topping_Pct", "Precio_Mostrador", "Margen_Meta_Pct",
-                        "Comision_DiDi_Pct", "Comision_Uber_Pct",
-                    ],
-                    filas_carta_out,
-                )
+                        lista_act_ed.append(s_item)
+                _guardar_carta_lista(lista_act_ed)
                 st.cache_data.clear()
-                st.success(f"✅ '{sabor_ed_sel}' actualizado.")
+                st.success(f"✅ '{sabor_ed_sel}' actualizado (${s_precio:,.0f}).")
                 st.rerun()
 
     # ==========================================================
