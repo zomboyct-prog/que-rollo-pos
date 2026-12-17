@@ -69,18 +69,13 @@ RECETA_ROL = {
     "Canela molida": 10.0,
 }
 
-# Carta oficial de 10 sabores ¡Qué Rollo!
+# Carta base por defecto (la app lee dinámicamente los sabores activos desde Carta_Sabores en Google Sheets)
 SABORES_MENU = [
     "Rol Clásico",
-    "Rol Nutella",
     "Rol Nutella Queso de Bola",
-    "Rol Oreo",
-    "Rol Dulce de Leche",
-    "Rol Frutos Rojos",
     "Rol Pistache",
-    "Rol S'mores",
-    "Rol Lotus",
-    "Rol Tiramisú",
+    "Rol Dulce de Leche con Nuez",
+    "Rol Oreo",
 ]
 
 # Desechables y etiquetas asociados a cada rol (se descuentan al producir solo si hay stock)
@@ -173,19 +168,38 @@ INSUMOS_SEED_EXCEL = [
     # --- EMPAQUES INDIVIDUALES (Valores exactos de tu Excel: $5.57 + $1.40 = $6.97) ---
     {"Producto": "Domo para rol", "Unidad": "pz", "Categoria": "Desechables", "Proveedor": "Empaques", "Unidad_Compra": "paquete", "Precio_Presentacion": 557.00, "Contenido_Presentacion": 100.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 25.0, "Es_Critico": "SI"},
     {"Producto": "Etiqueta Qué Rollo", "Unidad": "pz", "Categoria": "Desechables", "Proveedor": "Imprenta", "Unidad_Compra": "paquete", "Precio_Presentacion": 140.00, "Contenido_Presentacion": 100.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 25.0, "Es_Critico": "NO"},
-    # --- TOPPINGS BASE EDITABLES PARA LOS 10 SABORES ---
-    {"Producto": "Nutella", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Sam's / Walmart", "Unidad_Compra": "kg", "Precio_Presentacion": 185.00, "Contenido_Presentacion": 950.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 200.0, "Es_Critico": "SI"},
-    {"Producto": "Queso de Bola", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 145.00, "Contenido_Presentacion": 500.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 150.0, "Es_Critico": "SI"},
-    {"Producto": "Galleta Oreo", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 95.00, "Contenido_Presentacion": 456.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
-    {"Producto": "Dulce de Leche / Cajeta", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 89.00, "Contenido_Presentacion": 660.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 150.0, "Es_Critico": "NO"},
+    # --- TOPPINGS E INSUMOS ESPECIALES (Precios reales Sam's / Walmart) ---
+    {"Producto": "Crema de avellana", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Sam's Club", "Unidad_Compra": "kg", "Precio_Presentacion": 120.00, "Contenido_Presentacion": 1000.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 250.0, "Es_Critico": "SI"},
+    {"Producto": "Queso de Bola", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Sam's / Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 480.00, "Contenido_Presentacion": 1900.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 200.0, "Es_Critico": "SI"},
+    {"Producto": "Galleta Oreo", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Sam's Club (14 pzas x 114g)", "Unidad_Compra": "paquete", "Precio_Presentacion": 176.00, "Contenido_Presentacion": 1596.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 200.0, "Es_Critico": "NO"},
+    {"Producto": "Dulce de Leche", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Walmart", "Unidad_Compra": "pz", "Precio_Presentacion": 35.00, "Contenido_Presentacion": 360.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 150.0, "Es_Critico": "NO"},
+    {"Producto": "Nuez picada", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado (Editable)", "Unidad_Compra": "kg", "Precio_Presentacion": 165.00, "Contenido_Presentacion": 500.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
+    {"Producto": "Clara de huevo", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 47.00, "Contenido_Presentacion": 1000.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 180.0, "Es_Critico": "NO"},
+    {"Producto": "Pistache tostado", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Sam's Club", "Unidad_Compra": "paquete", "Precio_Presentacion": 292.00, "Contenido_Presentacion": 340.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 200.0, "Es_Critico": "SI"},
+    {"Producto": "Chocolate blanco Hershey's", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Sam's Club (18 pzas x 20g)", "Unidad_Compra": "paquete", "Precio_Presentacion": 137.00, "Contenido_Presentacion": 360.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "SI"},
+    {"Producto": "Aceite de coco", "Unidad": "ml", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "L", "Precio_Presentacion": 85.00, "Contenido_Presentacion": 473.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
+    # --- TOPPINGS DE TEMPORADA (Listos para activar cuando roten sabores) ---
     {"Producto": "Mermelada Frutos Rojos", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 75.00, "Contenido_Presentacion": 450.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
-    {"Producto": "Crema de Pistache", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Repostería", "Unidad_Compra": "kg", "Precio_Presentacion": 240.00, "Contenido_Presentacion": 500.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "SI"},
     {"Producto": "Malvavisco Mini", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 48.00, "Contenido_Presentacion": 400.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
     {"Producto": "Chocolate Semiamargo", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Repostería", "Unidad_Compra": "kg", "Precio_Presentacion": 120.00, "Contenido_Presentacion": 500.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
-    {"Producto": "Crema Lotus Biscoff", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 145.00, "Contenido_Presentacion": 400.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "SI"},
+    {"Producto": "Crema Lotus Biscoff", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 145.00, "Contenido_Presentacion": 400.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 100.0, "Es_Critico": "NO"},
     {"Producto": "Galleta Lotus Biscoff", "Unidad": "pz", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "paquete", "Precio_Presentacion": 88.00, "Contenido_Presentacion": 32.0, "Peso_Equiv_g": 8.0, "Stock_Minimo_Alerta": 10.0, "Es_Critico": "NO"},
     {"Producto": "Cocoa en Polvo", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Repostería", "Unidad_Compra": "kg", "Precio_Presentacion": 90.00, "Contenido_Presentacion": 250.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 50.0, "Es_Critico": "NO"},
     {"Producto": "Café Soluble Espresso", "Unidad": "g", "Categoria": "Toppings", "Proveedor": "Supermercado", "Unidad_Compra": "kg", "Precio_Presentacion": 115.00, "Contenido_Presentacion": 200.0, "Peso_Equiv_g": 1.0, "Stock_Minimo_Alerta": 40.0, "Es_Critico": "NO"},
+]
+
+# Sub-recetas de Preparaciones / Toppings Caseros (ej. Pistache tipo Dubai)
+# Columnas: Preparacion, Rendimiento_g, Ingrediente, Cantidad, Unidad
+PREPARACIONES_SEED = [
+    # 1. Crocante Dubai (90g c/u = 360g crudos; puedes ajustar Rendimiento_g al peso exacto horneado)
+    ("Crocante Dubai", 360.0, "Azúcar blanca", 90.0, "g"),
+    ("Crocante Dubai", 360.0, "Clara de huevo", 90.0, "g"),
+    ("Crocante Dubai", 360.0, "Mantequilla", 90.0, "g"),
+    ("Crocante Dubai", 360.0, "Harina de trigo", 90.0, "g"),
+    # 2. Crema de Pistache Dubai (200g pistache + 100g choc blanco + 35g aceite de coco = 335g)
+    ("Crema de Pistache Dubai", 335.0, "Pistache tostado", 200.0, "g"),
+    ("Crema de Pistache Dubai", 335.0, "Chocolate blanco Hershey's", 100.0, "g"),
+    ("Crema de Pistache Dubai", 335.0, "Aceite de coco", 35.0, "ml"),
 ]
 
 # Sub-recetas exactas del Rol Base (Masa + Relleno + Frosting = 12 roles)
@@ -212,18 +226,20 @@ RECETA_BASE_SUBRECETAS_SEED = [
     ("R17", PRODUCTO_BASE, "Frosting", "Sal", 2.0, "g"),
 ]
 
-# Carta modular de 10 sabores (todos con Usa_Frosting_Base=SI por defecto, editable por sabor)
+# Carta modular: 5 sabores Base activos + sabores de Temporada listos para prender en 1 clic
+# Columnas: Sabor, Activo, Tipo_Menu, Usa_Frosting_Base, Toppings_JSON, Merma_Topping_Pct,
+#           Precio_Mostrador, Margen_Meta_Pct, Comision_DiDi_Pct, Comision_Uber_Pct
 CARTA_SABORES_SEED = [
-    ("Rol Clásico", "SI", "SI", "[]", 6.0, 55.0, 60.0, 30.0, 30.0),
-    ("Rol Nutella", "SI", "SI", '[{"insumo": "Nutella", "cantidad": 20.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
-    ("Rol Nutella Queso de Bola", "SI", "SI", '[{"insumo": "Nutella", "cantidad": 18.0, "unidad": "g"}, {"insumo": "Queso de Bola", "cantidad": 15.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
-    ("Rol Oreo", "SI", "SI", '[{"insumo": "Galleta Oreo", "cantidad": 20.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
-    ("Rol Dulce de Leche", "SI", "SI", '[{"insumo": "Dulce de Leche / Cajeta", "cantidad": 22.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
-    ("Rol Frutos Rojos", "SI", "SI", '[{"insumo": "Mermelada Frutos Rojos", "cantidad": 25.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
-    ("Rol Pistache", "SI", "SI", '[{"insumo": "Crema de Pistache", "cantidad": 20.0, "unidad": "g"}]', 6.0, 65.0, 60.0, 30.0, 30.0),
-    ("Rol S'mores", "SI", "SI", '[{"insumo": "Malvavisco Mini", "cantidad": 15.0, "unidad": "g"}, {"insumo": "Chocolate Semiamargo", "cantidad": 12.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
-    ("Rol Lotus", "SI", "SI", '[{"insumo": "Crema Lotus Biscoff", "cantidad": 18.0, "unidad": "g"}, {"insumo": "Galleta Lotus Biscoff", "cantidad": 1.0, "unidad": "pz"}]', 6.0, 65.0, 60.0, 30.0, 30.0),
-    ("Rol Tiramisú", "SI", "SI", '[{"insumo": "Cocoa en Polvo", "cantidad": 5.0, "unidad": "g"}, {"insumo": "Café Soluble Espresso", "cantidad": 3.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
+    ("Rol Clásico", "SI", "Base", "SI", "[]", 6.0, 55.0, 60.0, 30.0, 30.0),
+    ("Rol Nutella Queso de Bola", "SI", "Base", "SI", '[{"insumo": "Crema de avellana", "cantidad": 20.0, "unidad": "g"}, {"insumo": "Queso de Bola", "cantidad": 15.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
+    ("Rol Pistache", "SI", "Base", "SI", '[{"insumo": "Crema de Pistache Dubai", "cantidad": 20.0, "unidad": "g"}, {"insumo": "Crocante Dubai", "cantidad": 15.0, "unidad": "g"}]', 6.0, 75.0, 55.0, 30.0, 30.0),
+    ("Rol Dulce de Leche con Nuez", "SI", "Base", "SI", '[{"insumo": "Dulce de Leche", "cantidad": 22.0, "unidad": "g"}, {"insumo": "Nuez picada", "cantidad": 10.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
+    ("Rol Oreo", "SI", "Base", "SI", '[{"insumo": "Galleta Oreo", "cantidad": 20.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
+    # Sabores de temporada desactivados (actívalos en 1 clic desde Costeo y Recetas)
+    ("Rol Frutos Rojos", "NO", "Temporada", "SI", '[{"insumo": "Mermelada Frutos Rojos", "cantidad": 25.0, "unidad": "g"}]', 6.0, 55.0, 60.0, 30.0, 30.0),
+    ("Rol S'mores", "NO", "Temporada", "SI", '[{"insumo": "Malvavisco Mini", "cantidad": 15.0, "unidad": "g"}, {"insumo": "Chocolate Semiamargo", "cantidad": 12.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
+    ("Rol Lotus", "NO", "Temporada", "SI", '[{"insumo": "Crema Lotus Biscoff", "cantidad": 18.0, "unidad": "g"}, {"insumo": "Galleta Lotus Biscoff", "cantidad": 1.0, "unidad": "pz"}]', 6.0, 65.0, 60.0, 30.0, 30.0),
+    ("Rol Tiramisú", "NO", "Temporada", "SI", '[{"insumo": "Cocoa en Polvo", "cantidad": 5.0, "unidad": "g"}, {"insumo": "Café Soluble Espresso", "cantidad": 3.0, "unidad": "g"}]', 6.0, 60.0, 60.0, 30.0, 30.0),
 ]
 
 # Empaques dinámicos: hoy solo Individual activo, pero motor listo para Caja 4 y Caja 6
