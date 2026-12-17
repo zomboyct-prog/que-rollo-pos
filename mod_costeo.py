@@ -13,6 +13,7 @@ from config import (
     RECETA_MASA,
     INSUMOS_SEED_EXCEL,
     PREPARACIONES_SEED,
+    RECETA_BASE_SUBRECETAS_SEED,
     CARTA_SABORES_SEED,
     CONFIG_COSTOS_OP_SEED,
     boton_info,
@@ -849,6 +850,8 @@ def render_tab_costeo(ctx):
     catalogo_sin_prep = construir_catalogo_insumos(df_inv, df_prep=pd.DataFrame())
     catalogo = construir_catalogo_insumos(df_inv, df_prep=df_prep)
     res_prep = calcular_preparaciones_toppings(df_prep, catalogo_sin_prep)
+
+    c_mod1, c_mod2, c_mod3 = st.columns([2.1, 0.95, 1.15])
     escenario_sel = c_mod1.radio(
         "⚖️ Escenario de Costeo para Análisis de Precios:",
         ["Costo Real (Contable)", "Costo Conservador (Recargo Panadero)", "Costo Conservador (% Merma)"],
@@ -1036,6 +1039,96 @@ def render_tab_costeo(ctx):
                     st.cache_data.clear()
                     st.success(f"✅ '{f_nom}' guardado en Inventario y Catálogo Maestro.")
                     st.rerun()
+
+    # ==========================================================
+    # SUB-TAB 2: RECETA BASE POR SUB-RECETAS (MASA, RELLENO, FROSTING)
+    # ==========================================================
+    with subtabs[1]:
+        st.markdown("#### 🥐 Receta Base del Rol por Sub-recetas (Masa + Relleno + Frosting)")
+        st.caption(
+            f"Rendimiento real del lote: **FLOOR({res_base['peso_total_g']:,.1f} g ÷ {gramaje_actual:g} g) = "
+            f"{res_base['porciones_vendibles']} porciones vendibles**. "
+            "Los ingredientes repetidos entre bloques (ej. Mantequilla, Vainilla y Sal) se agrupan sin duplicar paquetes de compra."
+        )
+
+        # Resumen por sub-receta
+        sub_r = res_base["subtotales"]
+        s_c1, s_c2, s_c3, s_c4 = st.columns(4)
+        s_c1.metric(
+            "🍞 Masa (Lote)",
+            f"${sub_r.get('Masa', {}).get('costo_real', 0.0):,.2f}",
+            delta=f"{sub_r.get('Masa', {}).get('peso_g', 0.0):,.0f} g",
+            delta_color="off",
+        )
+        s_c2.metric(
+            "🍯 Relleno (Lote)",
+            f"${sub_r.get('Relleno', {}).get('costo_real', 0.0):,.2f}",
+            delta=f"{sub_r.get('Relleno', {}).get('peso_g', 0.0):,.0f} g",
+            delta_color="off",
+        )
+        s_c3.metric(
+            "🧁 Frosting (Lote)",
+            f"${sub_r.get('Frosting', {}).get('costo_real', 0.0):,.2f}",
+            delta=f"{sub_r.get('Frosting', {}).get('peso_g', 0.0):,.0f} g",
+            delta_color="off",
+        )
+        s_c4.metric(
+            "🛒 Inversión Paquetes Únicos",
+            f"${res_base['inversion_paquetes_unicos']:,.2f}",
+            delta="Sin duplicar ingredientes repetidos",
+            delta_color="off",
+        )
+
+        st.markdown("**📋 Desglose línea por línea (Real vs. Conservador):**")
+        if res_base["filas"]:
+            st.dataframe(pd.DataFrame(res_base["filas"]), use_container_width=True, hide_index=True)
+
+        with st.expander("📦 Rendimiento por Paquete e Inversión Única (Agrupado sin duplicados)", expanded=False):
+            if res_base["lista_compras"]:
+                st.dataframe(pd.DataFrame(res_base["lista_compras"]), use_container_width=True, hide_index=True)
+
+        st.divider()
+        st.markdown("#### ✏️ Editar Sub-recetas del Rol Base")
+        df_rec_ed = df_receta.copy() if not df_receta.empty else pd.DataFrame(
+            RECETA_BASE_SUBRECETAS_SEED,
+            columns=["ID", "Producto_Base", "Subreceta", "Ingrediente", "Cantidad", "Unidad"],
+        )
+        df_rec_ed["Cantidad"] = df_rec_ed["Cantidad"].apply(_to_float)
+        ins_base_opts = sorted([
+            d["nombre"] for d in catalogo_sin_prep.values()
+            if normalizar_texto(d["categoria"]) in ["insumos", "toppings"]
+        ])
+        edited_rec = st.data_editor(
+            df_rec_ed[["Subreceta", "Ingrediente", "Cantidad", "Unidad"]],
+            num_rows="dynamic",
+            use_container_width=True,
+            column_config={
+                "Subreceta": st.column_config.SelectboxColumn("Sub-receta", options=["Masa", "Relleno", "Frosting"], required=True),
+                "Ingrediente": st.column_config.SelectboxColumn("Ingrediente", options=ins_base_opts, required=True),
+                "Cantidad": st.column_config.NumberColumn("Cantidad x Lote", min_value=0.1, step=1.0, required=True),
+                "Unidad": st.column_config.SelectboxColumn("Unidad", options=["g", "ml", "pz"], required=True),
+            },
+            key="editor_receta_base_sub",
+        )
+        if st.button("💾 GUARDAR CAMBIOS EN RECETA BASE", type="primary", use_container_width=True):
+            filas_rec_out = []
+            contador_r = 1
+            for _, rr in edited_rec.iterrows():
+                sub_v = str(rr.get("Subreceta", "Masa")).strip() or "Masa"
+                ing_v = str(rr.get("Ingrediente", "")).strip()
+                q_v = _to_float(rr.get("Cantidad", 0.0))
+                u_v = str(rr.get("Unidad", "g")).strip() or "g"
+                if ing_v and q_v > 0:
+                    filas_rec_out.append([f"R{contador_r:02d}", PRODUCTO_BASE, sub_v, ing_v, round(q_v, 2), u_v])
+                    contador_r += 1
+            reemplazar_hoja_completa(
+                sheet_recetas,
+                ["ID", "Producto_Base", "Subreceta", "Ingrediente", "Cantidad", "Unidad"],
+                filas_rec_out,
+            )
+            st.cache_data.clear()
+            st.success("✅ Receta base actualizada y costos recalculados.")
+            st.rerun()
 
     # ==========================================================
     # SUB-TAB 3: CARTA MODULAR DE SABORES, TEMPORADA Y PREPARACIONES DUBAI
