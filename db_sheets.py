@@ -14,11 +14,13 @@ from oauth2client.service_account import ServiceAccountCredentials
 from config import (
     NOMBRE_SHEET,
     PRODUCTO_BASE,
+    PRECIO_PIEZA_DEFAULT,
     DATOS_TRANSFERENCIA,
     EQUIPO_QUERROLLO,
     SABORES_MENU,
     EMPAQUE_POR_ROL,
     INSUMOS_SEED_EXCEL,
+    PREPARACIONES_SEED,
     RECETA_BASE_SUBRECETAS_SEED,
     CARTA_SABORES_SEED,
     EMPAQUES_REGLAS_SEED,
@@ -95,9 +97,9 @@ def obtener_recursos_costeo():
     try:
         sheet_carta = doc.worksheet("Carta_Sabores")
     except Exception:
-        sheet_carta = doc.add_worksheet(title="Carta_Sabores", rows=100, cols=9)
+        sheet_carta = doc.add_worksheet(title="Carta_Sabores", rows=100, cols=10)
         filas_c = [[
-            "Sabor", "Activo", "Usa_Frosting_Base", "Toppings_JSON",
+            "Sabor", "Activo", "Tipo_Menu", "Usa_Frosting_Base", "Toppings_JSON",
             "Merma_Topping_Pct", "Precio_Mostrador", "Margen_Meta_Pct",
             "Comision_DiDi_Pct", "Comision_Uber_Pct"
         ]]
@@ -146,6 +148,89 @@ def obtener_df_costeo(hoja):
         except Exception:
             return pd.DataFrame()
     return pd.DataFrame()
+
+
+@st.cache_resource(ttl=600)
+def obtener_sheet_preparaciones():
+    """Obtiene o auto-crea la hoja Preparaciones (sub-recetas de toppings como Pistache Dubai)."""
+    doc, _, _, _, _, _, _ = obtener_recursos()
+    if not doc:
+        return None
+    try:
+        sheet_prep = doc.worksheet("Preparaciones")
+    except Exception:
+        sheet_prep = doc.add_worksheet(title="Preparaciones", rows=200, cols=5)
+        filas_p = [["Preparacion", "Rendimiento_g", "Ingrediente", "Cantidad", "Unidad"]]
+        filas_p.extend([list(p) for p in PREPARACIONES_SEED])
+        sheet_prep.update("A1", filas_p)
+    return sheet_prep
+
+
+@st.cache_data(ttl=60)
+def obtener_df_preparaciones():
+    sheet_prep = obtener_sheet_preparaciones()
+    if sheet_prep:
+        try:
+            valores = sheet_prep.get_all_values()
+            if not valores or len(valores) < 2:
+                return pd.DataFrame()
+            headers = [str(h).strip() for h in valores[0]]
+            filas = [f[:len(headers)] + [""] * max(0, len(headers) - len(f)) for f in valores[1:]]
+            df = pd.DataFrame(filas, columns=headers)
+            df = df.loc[:, [c != "" for c in df.columns]]
+            return df
+        except Exception:
+            return pd.DataFrame()
+    return pd.DataFrame()
+
+
+@st.cache_data(ttl=60)
+def obtener_carta_dinamica():
+    """
+    Lee los sabores activos, todos los sabores registrados y su precio mostrador real
+    directamente desde Carta_Sabores en Google Sheets.
+    Si un sabor de temporada se activa o crea, aparece de inmediato en POS, Cocina y Entregas.
+    """
+    df_carta = obtener_df_costeo("Carta_Sabores")
+    activos = []
+    todos = []
+    precios = {}
+    tipos = {}
+
+    if not df_carta.empty and "Sabor" in df_carta.columns:
+        for _, r in df_carta.iterrows():
+            sabor = str(r.get("Sabor", "")).strip()
+            if not sabor:
+                continue
+            es_act = str(r.get("Activo", "SI")).strip().upper() == "SI"
+            tipo_m = str(r.get("Tipo_Menu", "Base")).strip() or "Base"
+            try:
+                precio = float(str(r.get("Precio_Mostrador", PRECIO_PIEZA_DEFAULT)).replace("$", "").replace(",", "").strip() or PRECIO_PIEZA_DEFAULT)
+            except Exception:
+                precio = PRECIO_PIEZA_DEFAULT
+            if sabor not in todos:
+                todos.append(sabor)
+            if es_act and sabor not in activos:
+                activos.append(sabor)
+            precios[sabor] = precio
+            tipos[sabor] = tipo_m
+
+    if not activos:
+        activos = list(SABORES_MENU)
+    for s in SABORES_MENU:
+        if s not in todos:
+            todos.append(s)
+        if s not in precios:
+            precios[s] = PRECIO_PIEZA_DEFAULT
+        if s not in tipos:
+            tipos[s] = "Base"
+
+    return {
+        "activos": activos,
+        "todos": todos,
+        "precios": precios,
+        "tipos": tipos,
+    }
 
 
 @st.cache_resource(ttl=600)
@@ -316,6 +401,8 @@ def reemplazar_hoja_completa(sheet, headers, filas):
     """Reescribe de forma limpia y en 1 sola operación una hoja de configuración/recetas."""
     if not sheet:
         return
+    if sheet.col_count < len(headers):
+        ejecutar_con_reintento(sheet.resize, cols=len(headers))
     ejecutar_con_reintento(sheet.clear)
     datos = [headers] + filas
     ejecutar_con_reintento(sheet.update, "A1", datos)
@@ -443,9 +530,10 @@ def obtener_stock_base():
 
 @st.cache_data(ttl=60)
 def obtener_stock_bodega_sabores():
-    """Devuelve {sabor: cantidad} en Bodega Central leyendo una sola vez la hoja Inventario."""
+    """Devuelve {sabor: cantidad} en Bodega Central para todos los sabores dinámicos."""
     df_inv = obtener_df("Inventario")
-    resultado = {s: 0 for s in SABORES_MENU}
+    sabores_todos = obtener_carta_dinamica()["todos"]
+    resultado = {s: 0 for s in sabores_todos}
     if df_inv.empty:
         return resultado
     col_prod = buscar_columna(df_inv, ["Producto"])
@@ -453,7 +541,7 @@ def obtener_stock_bodega_sabores():
     if not col_prod or not col_cant:
         return resultado
 
-    mapa_norm = {normalizar_texto(s): s for s in SABORES_MENU}
+    mapa_norm = {normalizar_texto(s): s for s in sabores_todos}
     for _, fila in df_inv.iterrows():
         prod_norm = normalizar_texto(fila[col_prod])
         if prod_norm in mapa_norm:
@@ -707,13 +795,14 @@ def parsear_sabores_texto(texto_sabores):
     """
     Extrae {sabor: cantidad} desde textos como '2 Clásico, 3 Nutella Queso de Bola'
     o '2x Rol Clásico + 1x Promo (Rol Oreo + Café Vainilla)'.
-    Ordena por longitud descendente para que 'Nutella Queso de Bola' nunca se confunda con 'Nutella'.
+    Ordena por longitud descendente para que nombres largos nunca se confundan con cortos.
     """
-    conteo = {s: 0 for s in SABORES_MENU}
+    sabores_todos = obtener_carta_dinamica()["todos"]
+    conteo = {s: 0 for s in sabores_todos}
     if not texto_sabores or not str(texto_sabores).strip():
         return conteo
 
-    sabores_ordenados = sorted(SABORES_MENU, key=lambda x: len(normalizar_texto(x)), reverse=True)
+    sabores_ordenados = sorted(sabores_todos, key=lambda x: len(normalizar_texto(x)), reverse=True)
     partes = re.split(r",|\s*\+\s*(?=\d)", str(texto_sabores))
 
     for parte in partes:
@@ -971,6 +1060,7 @@ def registrar_entrega_custodia(
 
 
 def calcular_custodia_equipo(df_entregas):
+    sabores_todos = obtener_carta_dinamica()["todos"]
     resumen = {
         u: {
             "recibidos": 0,
@@ -983,8 +1073,8 @@ def calcular_custodia_equipo(df_entregas):
             "efectivo_ventas": 0.0,
             "efectivo_entregado": 0.0,
             "efectivo_pendiente": 0.0,
-            "sabores_en_mano": {s: 0 for s in SABORES_MENU},
-            "sabores_pendientes": {s: 0 for s in SABORES_MENU},
+            "sabores_en_mano": {s: 0 for s in sabores_todos},
+            "sabores_pendientes": {s: 0 for s in sabores_todos},
         }
         for u in EQUIPO_QUERROLLO.keys()
     }
@@ -1039,30 +1129,31 @@ def calcular_custodia_equipo(df_entregas):
     for _, d in resumen.items():
         d["en_mano"] = max(0, d["recibidos"] - d["vendidos"] - d["devueltos"] - d["merma_ruta"] - d["cortesias"])
         d["efectivo_pendiente"] = max(0.0, d["efectivo_ventas"] - d["efectivo_entregado"])
-        for s in SABORES_MENU:
+        for s in sabores_todos:
             d["sabores_en_mano"][s] = max(0, d["sabores_en_mano"][s])
 
     return resumen
 
 
 def calcular_resumen_stock_global(stock_bodega, custodia_map):
+    sabores_todos = obtener_carta_dinamica()["todos"]
     if isinstance(stock_bodega, dict):
-        por_sabor_bodega = {s: max(0, int(stock_bodega.get(s, 0))) for s in SABORES_MENU}
+        por_sabor_bodega = {s: max(0, int(stock_bodega.get(s, 0))) for s in sabores_todos}
         bodega_limpio = sum(por_sabor_bodega.values())
     else:
-        por_sabor_bodega = {s: 0 for s in SABORES_MENU}
+        por_sabor_bodega = {s: 0 for s in sabores_todos}
         bodega_limpio = max(0, int(stock_bodega))
 
-    por_sabor_equipo = {s: 0 for s in SABORES_MENU}
-    por_sabor_transito = {s: 0 for s in SABORES_MENU}
+    por_sabor_equipo = {s: 0 for s in sabores_todos}
+    por_sabor_transito = {s: 0 for s in sabores_todos}
     for d in custodia_map.values():
-        for s in SABORES_MENU:
+        for s in sabores_todos:
             por_sabor_equipo[s] += max(0, d.get("sabores_en_mano", {}).get(s, 0))
             por_sabor_transito[s] += max(0, d.get("sabores_pendientes", {}).get(s, 0))
 
     por_sabor_total = {
         s: por_sabor_bodega[s] + por_sabor_equipo[s] + por_sabor_transito[s]
-        for s in SABORES_MENU
+        for s in sabores_todos
     }
 
     en_manos = sum(max(0, d["en_mano"]) for d in custodia_map.values())
