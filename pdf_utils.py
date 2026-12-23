@@ -402,3 +402,329 @@ def generar_pdf_finanzas(
         )
 
     return bytes(pdf.output())
+
+
+def generar_pdf_costeo_activos(
+    carta_real, carta_cons, res_base, res_op, costo_emp_ind, cfg
+):
+    """
+    Genera un PDF ejecutivo con los costos, precios y ganancias/pérdidas
+    ÚNICAMENTE de los roles marcados como ACTIVOS en Carta_Sabores.
+    """
+    pdf = TicketQueRollo()
+    pdf.set_auto_page_break(auto=True, margin=14)
+    pdf.add_page()
+    pdf.dibujar_fondo_y_encabezado("RESUMEN DE COSTOS Y MARGENES - ROLES ACTIVOS")
+
+    ahora_txt = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    porciones = max(1, int(res_base.get("porciones_vendibles", 12)))
+    gramaje = float(cfg.get("gramaje_porcion_g", 125.0))
+    fijos_mes = float(res_op.get("gastos_fijos_totales_mes", 0.0))
+
+    activos_real = [s for s in carta_real if s.get("Activo", False)]
+    mapa_cons = {s["Sabor"]: s for s in carta_cons}
+
+    pdf.set_xy(14, 54)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(
+        182, 6,
+        texto_pdf_seguro(
+            f"Generado: {ahora_txt}  |  Lote base: {res_base.get('peso_total_g', 0):,.0f}g / {gramaje:g}g = {porciones} roles  |  Solo sabores ACTIVOS ({len(activos_real)})"
+        ),
+        new_x=XPos.LMARGIN, new_y=YPos.NEXT,
+    )
+
+    # --- TARJETAS KPI DEL LOTE BASE Y FIJOS ---
+    mc_prom = (
+        sum(float(s["Margen Contrib. ($)"]) for s in activos_real) / max(1, len(activos_real))
+        if activos_real else 0.0
+    )
+    pe_mes = int(-(-fijos_mes // mc_prom)) if mc_prom > 0 else 0
+
+    kpis_c = [
+        ("LOTE BASE (REAL)", f"${res_base.get('costo_lote_real', 0):,.2f}", COLOR_MENTA),
+        ("LOTE BASE (CONSERV.)", f"${res_base.get('costo_lote_cons', 0):,.2f}", COLOR_ROSA_CLARO),
+        ("BASE X ROL (REAL)", f"${res_base.get('costo_rol_real_con_f', 0):,.2f}", COLOR_BLANCO),
+        ("EMPAQUE + HORNEO/MO", f"${(costo_emp_ind + res_op.get('costo_var_prod_rol', 0)):,.2f}", COLOR_BLANCO),
+        ("GASTOS FIJOS / MES", f"${fijos_mes:,.2f}", COLOR_LILA),
+        ("PUNTO EQUILIBRIO", f"{pe_mes} roles/mes", COLOR_BLANCO),
+    ]
+    for i, (tit, val, col_bg) in enumerate(kpis_c):
+        col_i = i % 3
+        row_i = i // 3
+        xk = 14 + col_i * 62
+        yk = 63 + row_i * 25
+        pdf.tarjeta_brutal(xk, yk, 58, 21, col_bg, sombra=1.4)
+        pdf.set_xy(xk + 2, yk + 2.5)
+        pdf.set_font("helvetica", "B", 7.4)
+        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        pdf.cell(54, 4.5, texto_pdf_seguro(tit), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_xy(xk + 2, yk + 9)
+        pdf.set_font("helvetica", "B", 12)
+        pdf.set_text_color(*COLOR_CANELA)
+        pdf.cell(54, 7.5, texto_pdf_seguro(val), align="C")
+
+    # --- TABLA DE ROLES ACTIVOS (REAL VS CONSERVADOR Y GANANCIA/PÉRDIDA) ---
+    pdf.set_y(117)
+    pdf.set_x(14)
+    pdf.set_font("helvetica", "B", 10.5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(182, 7, "DESGLOSE DE COSTOS Y GANANCIA POR ROL (SOLO SABORES ACTIVOS)", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    pdf.set_fill_color(*COLOR_CANELA)
+    pdf.set_text_color(*COLOR_BLANCO)
+    pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+    pdf.set_line_width(0.5)
+    pdf.set_font("helvetica", "B", 7.8)
+    pdf.set_x(14)
+
+    headers_w = [
+        (" SABOR ACTIVO", 42, "L"),
+        ("PRECIO", 18, "R"),
+        ("BASE", 16, "R"),
+        ("TOPP.", 16, "R"),
+        ("EMP.", 15, "R"),
+        ("C.REAL", 18, "R"),
+        ("C.CONS", 18, "R"),
+        ("GAN($)", 20, "R"),
+        ("MARGEN", 19, "R"),
+    ]
+    for idx_h, (h_txt, h_w, h_al) in enumerate(headers_w):
+        nx = XPos.LMARGIN if idx_h == len(headers_w) - 1 else XPos.RIGHT
+        ny = YPos.NEXT if idx_h == len(headers_w) - 1 else YPos.TOP
+        pdf.cell(h_w, 8.5, texto_pdf_seguro(h_txt), 1, new_x=nx, new_y=ny, align=h_al, fill=True)
+
+    pdf.set_font("helvetica", "", 8)
+    alertas_perdida = []
+
+    if activos_real:
+        for i, sr in enumerate(activos_real):
+            sc = mapa_cons.get(sr["Sabor"], sr)
+            precio_m = float(sr["Precio Mostrador ($)"])
+            c_base = float(sr["Costo Base ($)"])
+            c_top = float(sr["Costo Toppings ($)"])
+            c_emp = float(sr["Empaque ($)"])
+            c_real = float(sr["Costo Variable ($)"])
+            c_cons = float(sc["Costo Variable ($)"])
+            ganancia = float(sr["Margen Contrib. ($)"])
+            margen_pct = float(sr["Margen Actual (%)"])
+            meta_pct = float(sr["Margen Meta (%)"])
+
+            if ganancia < 0:
+                bg = COLOR_CORAL
+                alertas_perdida.append(f"{sr['Sabor']}: PERDIDA de ${ganancia:,.2f} por rol (costo ${c_real:,.2f} vs precio ${precio_m:,.2f})")
+            elif margen_pct < meta_pct:
+                bg = COLOR_LILA
+                alertas_perdida.append(f"{sr['Sabor']}: Margen {margen_pct:.1f}% por debajo de tu meta ({meta_pct:.0f}%). Precio sugerido: ${sr['Precio Sugerido ($)']:,.2f}")
+            else:
+                bg = COLOR_BLANCO if i % 2 == 0 else COLOR_ROSA_CLARO
+
+            pdf.set_fill_color(*bg)
+            pdf.set_text_color(*COLOR_CAFE_OSCURO)
+            pdf.set_x(14)
+            nom_corto = sr["Sabor"].replace("Rol ", "")[:22]
+            pdf.cell(42, 8, texto_pdf_seguro(f" {nom_corto}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+            pdf.cell(18, 8, f"${precio_m:,.0f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+            pdf.cell(16, 8, f"${c_base:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+            pdf.cell(16, 8, f"${c_top:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+            pdf.cell(15, 8, f"${c_emp:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+            pdf.cell(18, 8, f"${c_real:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+            pdf.cell(18, 8, f"${c_cons:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+            pdf.set_font("helvetica", "B", 8)
+            pdf.cell(20, 8, f"${ganancia:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+            pdf.cell(19, 8, f"{margen_pct:.1f}% ", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R", fill=True)
+            pdf.set_font("helvetica", "", 8)
+    else:
+        pdf.set_x(14)
+        pdf.cell(182, 8, " No hay sabores activos configurados en Carta_Sabores.", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    # --- TABLA COMPLEMENTARIA: COSTO POR LOTE (12 ROLES) Y PRECIOS APPS ---
+    pdf.ln(5)
+    pdf.set_x(14)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(182, 7, texto_pdf_seguro(f"PROYECCION POR LOTE ({porciones} ROLES) Y PRECIOS EN APPS (DIDI / UBER)"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    pdf.set_fill_color(*COLOR_ROSA)
+    pdf.set_text_color(*COLOR_BLANCO)
+    pdf.set_font("helvetica", "B", 7.8)
+    pdf.set_x(14)
+    h2 = [
+        (" SABOR ACTIVO", 46, "L"),
+        ("COSTO LOTE REAL", 30, "R"),
+        ("VENTA LOTE", 26, "R"),
+        ("GANANCIA LOTE", 30, "R"),
+        ("PRECIO DIDI", 25, "R"),
+        ("NETO DIDI", 25, "R"),
+    ]
+    for idx_h, (h_txt, h_w, h_al) in enumerate(h2):
+        nx = XPos.LMARGIN if idx_h == len(h2) - 1 else XPos.RIGHT
+        ny = YPos.NEXT if idx_h == len(h2) - 1 else YPos.TOP
+        pdf.cell(h_w, 8, texto_pdf_seguro(h_txt), 1, new_x=nx, new_y=ny, align=h_al, fill=True)
+
+    pdf.set_font("helvetica", "", 8)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    for i, sr in enumerate(activos_real):
+        bg = COLOR_BLANCO if i % 2 == 0 else COLOR_CREMA
+        pdf.set_fill_color(*bg)
+        pdf.set_x(14)
+        c_lote = float(sr["Costo Variable ($)"]) * porciones
+        v_lote = float(sr["Precio Mostrador ($)"]) * porciones
+        g_lote = v_lote - c_lote
+        pdf.cell(46, 7.5, texto_pdf_seguro(f" {sr['Sabor'].replace('Rol ', '')[:24]}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+        pdf.cell(30, 7.5, f"${c_lote:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+        pdf.cell(26, 7.5, f"${v_lote:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+        pdf.set_font("helvetica", "B", 8)
+        pdf.cell(30, 7.5, f"${g_lote:,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+        pdf.set_font("helvetica", "", 8)
+        pdf.cell(25, 7.5, f"${float(sr['Precio DiDi ($)']):,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+        pdf.cell(25, 7.5, f"${float(sr['Neto DiDi tras Imp. ($)']):,.2f} ", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R", fill=True)
+
+    # Notas y alertas
+    pdf.ln(4)
+    pdf.set_x(14)
+    pdf.set_font("helvetica", "", 8)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.multi_cell(
+        182, 4.8,
+        texto_pdf_seguro(
+            f"Nota CFO: C.REAL incluye Base + Toppings (con merma) + Empaque (${costo_emp_ind:.2f}) + Horneo/MO variable (${res_op.get('costo_var_prod_rol', 0):.2f}). "
+            f"C.CONS usa recargo panadero. Los gastos fijos (${fijos_mes:,.2f}/mes) se cubren con el punto de equilibrio ({pe_mes} roles/mes)."
+        ),
+    )
+
+    if alertas_perdida:
+        pdf.ln(2)
+        pdf.set_x(14)
+        pdf.set_font("helvetica", "B", 8.5)
+        pdf.set_text_color(*COLOR_ROSA)
+        pdf.cell(182, 5.5, "ALERTAS DE MARGEN / PERDIDA DETECTADAS:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("helvetica", "", 8)
+        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        for al in alertas_perdida[:6]:
+            pdf.set_x(16)
+            pdf.cell(180, 5, texto_pdf_seguro(f"- {al}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    return bytes(pdf.output())
+
+
+def generar_pdf_estados_financieros_cfo(
+    periodo_txt, fecha_corte_txt, pnl_rows, bal_activos, bal_pasivos,
+    bal_capital, bal_totales, flujo_rows, pe_info
+):
+    """
+    Genera el paquete PDF profesional de Estados Financieros (Fase 3 CFO):
+    Página 1: Estado de Resultados (P&L) + Punto de Equilibrio.
+    Página 2: Balance General (con validador ACTIVO = PASIVO + CAPITAL) + Flujo de Efectivo.
+    """
+    pdf = TicketQueRollo()
+    pdf.set_auto_page_break(auto=True, margin=14)
+
+    # --- PÁGINA 1: ESTADO DE RESULTADOS (P&L) ---
+    pdf.add_page()
+    pdf.dibujar_fondo_y_encabezado(f"ESTADOS FINANCIEROS CFO - {periodo_txt.upper()}")
+
+    pdf.set_xy(14, 54)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(
+        182, 6,
+        texto_pdf_seguro(f"Periodo: {periodo_txt}  |  Fecha de corte: {fecha_corte_txt}"),
+        new_x=XPos.LMARGIN, new_y=YPos.NEXT,
+    )
+
+    pdf.ln(2)
+    pdf.set_x(14)
+    pdf.set_font("helvetica", "B", 11)
+    pdf.cell(182, 7, "1. ESTADO DE RESULTADOS (P&L)", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    pdf.set_fill_color(*COLOR_CANELA)
+    pdf.set_text_color(*COLOR_BLANCO)
+    pdf.set_draw_color(*COLOR_CAFE_OSCURO)
+    pdf.set_line_width(0.5)
+    pdf.set_font("helvetica", "B", 8.5)
+    pdf.set_x(14)
+    pdf.cell(112, 8, " CONCEPTO", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+    pdf.cell(40, 8, "MONTO ($ MXN)", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+    pdf.cell(30, 8, "% VENTAS", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R", fill=True)
+
+    for idx_r, row in enumerate(pnl_rows):
+        es_tot = bool(row.get("es_total", False))
+        bg = COLOR_ROSA_CLARO if es_tot else (COLOR_BLANCO if idx_r % 2 == 0 else COLOR_CREMA)
+        pdf.set_fill_color(*bg)
+        pdf.set_text_color(*COLOR_CAFE_OSCURO)
+        pdf.set_font("helvetica", "B" if es_tot else "", 8.3)
+        pdf.set_x(14)
+        pdf.cell(112, 7, texto_pdf_seguro(f" {row['Concepto']}"[:62]), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+        pdf.cell(40, 7, f"${float(row['Monto ($ MXN)']):,.2f} ", 1, new_x=XPos.RIGHT, new_y=YPos.TOP, align="R", fill=True)
+        pdf.cell(30, 7, f"{float(row['% Ventas Netas']):.1f}% ", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R", fill=True)
+
+    # Punto de Equilibrio al pie de Página 1
+    pdf.ln(5)
+    pdf.set_x(14)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(*COLOR_ROSA)
+    pdf.cell(
+        182, 6.5,
+        texto_pdf_seguro(
+            f"PUNTO DE EQUILIBRIO: {pe_info.get('roles_mes', 0)} roles/mes ({pe_info.get('roles_dia', 0)} roles/dia) | "
+            f"Ventas req.: ${pe_info.get('ventas_mes', 0):,.2f}/mes | Margen contrib. prom.: ${pe_info.get('mc_unit', 0):,.2f}/rol"
+        ),
+        new_x=XPos.LMARGIN, new_y=YPos.NEXT,
+    )
+
+    # --- PÁGINA 2: BALANCE GENERAL Y FLUJO DE EFECTIVO ---
+    pdf.add_page()
+    pdf.dibujar_fondo_y_encabezado(f"BALANCE GENERAL Y FLUJO DE EFECTIVO - {fecha_corte_txt}")
+
+    pdf.set_xy(14, 54)
+    pdf.set_font("helvetica", "B", 11)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(182, 7, "2. BALANCE GENERAL (SITUACION FINANCIERA)", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    def _tabla_bloque_bal(titulo, filas_b, color_hdr):
+        pdf.set_fill_color(*color_hdr)
+        pdf.set_text_color(*COLOR_BLANCO)
+        pdf.set_font("helvetica", "B", 8.5)
+        pdf.set_x(14)
+        pdf.cell(132, 7.5, texto_pdf_seguro(f" {titulo}"), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+        pdf.cell(50, 7.5, "SALDO ($ MXN)", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R", fill=True)
+        for j, fb in enumerate(filas_b):
+            es_t = bool(fb.get("es_total", False))
+            pdf.set_fill_color(*(COLOR_MENTA if es_t else (COLOR_BLANCO if j % 2 == 0 else COLOR_CREMA)))
+            pdf.set_text_color(*COLOR_CAFE_OSCURO)
+            pdf.set_font("helvetica", "B" if es_t else "", 8.2)
+            pdf.set_x(14)
+            pdf.cell(132, 6.8, texto_pdf_seguro(f" {fb['Cuenta']}"[:68]), 1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+            pdf.cell(50, 6.8, f"${float(fb['Monto ($ MXN)']):,.2f} ", 1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="R", fill=True)
+
+    _tabla_bloque_bal("ACTIVO", bal_activos, COLOR_CANELA)
+    pdf.ln(2.5)
+    _tabla_bloque_bal("PASIVO", bal_pasivos, COLOR_ROSA)
+    pdf.ln(2.5)
+    _tabla_bloque_bal("CAPITAL CONTABLE", bal_capital, COLOR_CAFE_OSCURO)
+
+    diff_ec = float(bal_totales.get("diferencia", 0.0))
+    estado_ec = "ECUACION CONTABLE CUADRADA (ACTIVO = PASIVO + CAPITAL)" if abs(diff_ec) < 1.0 else f"DIFERENCIA DE APERTURA / AJUSTE DETECTADA: ${diff_ec:,.2f}"
+    pdf.ln(3)
+    pdf.set_x(14)
+    pdf.set_font("helvetica", "B", 9)
+    pdf.set_text_color(*(COLOR_CAFE_OSCURO if abs(diff_ec) < 1.0 else COLOR_ROSA))
+    pdf.cell(
+        182, 6.5,
+        texto_pdf_seguro(
+            f"ACTIVO: ${bal_totales.get('total_activo', 0):,.2f}  |  PASIVO + CAPITAL: ${bal_totales.get('pasivo_mas_capital', 0):,.2f}  |  {estado_ec}"
+        ),
+        new_x=XPos.LMARGIN, new_y=YPos.NEXT,
+    )
+
+    # Flujo de Efectivo
+    pdf.ln(4)
+    pdf.set_x(14)
+    pdf.set_font("helvetica", "B", 11)
+    pdf.set_text_color(*COLOR_CAFE_OSCURO)
+    pdf.cell(182, 7, "3. ESTADO DE FLUJO DE EFECTIVO (UTILIDAD VS. LIQUIDEZ)", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    _tabla_bloque_bal("FLUJO DE EFECTIVO DEL PERIODO", flujo_rows, COLOR_CANELA)
+
+    return bytes(pdf.output())
