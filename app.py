@@ -34,6 +34,7 @@ from config import (
 )
 from db_sheets import (
     obtener_recursos,
+    obtener_carta_dinamica,
     obtener_stock_bodega_sabores,
     obtener_stock_desechables_empaque,
     obtener_ventas_historial,
@@ -64,6 +65,7 @@ from mod_costeo import (
     calcular_costo_merma_real,
 )
 from mod_tesoreria import render_tab_tesoreria
+from mod_finanzas_cfo import render_tab_finanzas_cfo
 
 inyectar_estilo_querollo()
 
@@ -122,6 +124,9 @@ ES_PRODUCCION = st.session_state["role"] in ["admin", "produccion"]
 #   CARGA DE RECURSOS, SIDEBAR Y PESTAÑAS
 # ==========================================
 doc, sheet_inv, sheet_v, sheet_gas, sheet_deudas, sheet_entregas, sheet_permisos = obtener_recursos()
+carta_din_app = obtener_carta_dinamica()
+SABORES_ACTIVOS_APP = carta_din_app["activos"]
+SABORES_TODOS_APP = carta_din_app["todos"]
 stock_bodega_sabores = obtener_stock_bodega_sabores()
 stock_bodega_global = sum(stock_bodega_sabores.values())
 df_ent_sb = obtener_df("Entregas")
@@ -194,6 +199,7 @@ ctx = {
     "sheet_gas": sheet_gas,
     "sheet_deudas": sheet_deudas,
     "sheet_entregas": sheet_entregas,
+    "sheet_permisos": sheet_permisos,
     "stock_bodega": stock_bodega_global,
     "stock_bodega_sabores": stock_bodega_sabores,
     "es_admin": ES_ADMIN,
@@ -342,7 +348,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                     st.caption("Ajusta el conteo físico real de cada sabor que tienes en Bodega Central (sin asignar):")
                     nuevos_sabores_manual = {}
                     c_am1, c_am2 = st.columns(2)
-                    for i_am, sab in enumerate(SABORES_MENU):
+                    for i_am, sab in enumerate(SABORES_ACTIVOS_APP):
                         with (c_am1 if i_am % 2 == 0 else c_am2):
                             nuevos_sabores_manual[sab] = st.number_input(
                                 f"{sab} (actual: {stock_bodega_sabores.get(sab, 0)})",
@@ -355,7 +361,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                     if st.form_submit_button("GUARDAR AJUSTE MANUAL POR SABOR", type="primary"):
                         deltas_aj = {
                             s: int(nuevos_sabores_manual[s]) - int(stock_bodega_sabores.get(s, 0))
-                            for s in SABORES_MENU
+                            for s in SABORES_ACTIVOS_APP
                         }
                         ajustar_stock_sabores_lote(sheet_inv, deltas_aj)
                         cambios_txt = ", ".join(
@@ -383,7 +389,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
             st.markdown("#### 🥐 Stock en Bodega Central (Separado por Sabor)")
             df_sab_bodega = pd.DataFrame([
                 {"Sabor": s, "En Bodega Central": stock_bodega_sabores.get(s, 0)}
-                for s in SABORES_MENU
+                for s in SABORES_ACTIVOS_APP
             ])
             st.dataframe(df_sab_bodega, use_container_width=True, hide_index=True)
 
@@ -521,7 +527,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                 st.caption("¿De qué sabores salieron los roles de este lote?")
                 sabores_lote_auto = {}
                 c_pa1, c_pa2 = st.columns(2)
-                for i_pa, sab in enumerate(SABORES_MENU):
+                for i_pa, sab in enumerate(SABORES_ACTIVOS_APP):
                     val_def = RENDIMIENTO_LOTE if i_pa == 0 else 0
                     with (c_pa1 if i_pa % 2 == 0 else c_pa2):
                         sabores_lote_auto[sab] = st.number_input(
@@ -575,7 +581,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                 st.caption("Indica cuántos roles salieron de cada sabor en esta tanda:")
                 sabores_lote_pers = {}
                 c_pp1, c_pp2 = st.columns(2)
-                for i_pp, sab in enumerate(SABORES_MENU):
+                for i_pp, sab in enumerate(SABORES_ACTIVOS_APP):
                     val_def_p = RENDIMIENTO_LOTE if i_pp == 0 else 0
                     with (c_pp1 if i_pp % 2 == 0 else c_pp2):
                         sabores_lote_pers[sab] = st.number_input(
@@ -647,7 +653,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
                             st.rerun()
 
                 elif tipo_merma == "🍩 Roles horneados en Bodega Central":
-                    sabor_merma_bod = st.selectbox("Sabor del rol mermado:", SABORES_MENU)
+                    sabor_merma_bod = st.selectbox("Sabor del rol mermado:", SABORES_ACTIVOS_APP)
                     cant_merma = st.number_input("Cantidad de roles terminados perdidos en bodega", min_value=1, step=1, value=1)
                     motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Se quemaron en horno")
                     if st.form_submit_button("🗑️ REGISTRAR MERMA DE ROLES", type="primary"):
@@ -672,7 +678,7 @@ if PUEDE_VER_COCINA and tab_cocina is not None:
 
                 else:
                     opciones_merma = df_inv[col_prod_inv].tolist() if (not df_inv.empty and col_prod_inv) else list(RECETA_ROL.keys())
-                    opciones_merma = [x for x in opciones_merma if x != PRODUCTO_BASE and x not in SABORES_MENU]
+                    opciones_merma = [x for x in opciones_merma if x != PRODUCTO_BASE and x not in SABORES_TODOS_APP]
                     item_merma = st.selectbox("Insumo con merma:", opciones_merma)
                     cant_merma = st.number_input("Cantidad perdida (g / ml / pza)", min_value=0.1, step=5.0, value=10.0)
                     motivo_merma = st.text_input("Motivo de la merma", placeholder="Ej. Queso crema caducado")
@@ -739,342 +745,8 @@ if ES_ADMIN and tab_tesoreria is not None:
 # ==========================================
 #   PESTAÑA 6: FINANZAS Y RENTABILIDAD (SOLO ADMIN)
 # ==========================================
+#   PESTAÑA 6: FINANZAS Y RENTABILIDAD (SOLO ADMIN — FASE 3 CFO)
+# ==========================================
 if ES_ADMIN and tab_finanzas is not None:
     with tab_finanzas:
-        with st.expander("🔐 Panel de Accesos a Inventario y Cocina (Control Admin)", expanded=False):
-            st.caption("Habilita o deshabilita qué integrantes pueden ver la pestaña **📦 INVENTARIO Y COCINA**. Tú y Nelly siempre tienen acceso.")
-            with st.form("form_permisos_cocina"):
-                nuevos_permisos = {}
-                for u_nom, info_eq in EQUIPO_QUERROLLO.items():
-                    if info_eq["rol"] in ["admin", "produccion"]:
-                        st.checkbox(f"✅ {u_nom} (Acceso permanente)", value=True, disabled=True, key=f"perm_fix_{u_nom}")
-                    else:
-                        actual_si = tiene_acceso_cocina(u_nom)
-                        nuevos_permisos[u_nom] = st.checkbox(f"Permitir acceso a Cocina a **{u_nom}**", value=actual_si, key=f"perm_chk_{u_nom}")
-
-                if st.form_submit_button("💾 GUARDAR PERMISOS DEL EQUIPO", type="primary"):
-                    if sheet_permisos:
-                        vals_p = ejecutar_con_reintento(sheet_permisos.get_all_values)
-                        for u_target, habilitado in nuevos_permisos.items():
-                            valor_txt = "SI" if habilitado else "NO"
-                            encontrado_p = False
-                            for r_i, fila_p in enumerate(vals_p[1:], start=2):
-                                if fila_p and str(fila_p[0]).strip() == u_target:
-                                    ejecutar_con_reintento(sheet_permisos.update_cell, r_i, 2, valor_txt)
-                                    ejecutar_con_reintento(sheet_permisos.update_cell, r_i, 3, st.session_state["user_name"])
-                                    encontrado_p = True
-                                    break
-                            if not encontrado_p:
-                                ejecutar_con_reintento(sheet_permisos.append_row, [u_target, valor_txt, st.session_state["user_name"]])
-                        st.cache_data.clear()
-                        st.success("✅ Permisos de Cocina actualizados.")
-                        st.rerun()
-
-        f_h1, f_h2 = st.columns([8, 1])
-        f_h1.subheader("📊 Panel Financiero y Rentabilidad")
-        with f_h2:
-            boton_info(
-                "Cómo se calculan tus Finanzas",
-                "• Ingresos Cobrados: Suma todas las ventas que NO están canceladas ni apartadas.\n"
-                "• Por Cobrar: Suma los pedidos con estado APARTADO.\n"
-                "• Gastos Reales: Solo cuenta filas en 'Gastos' con Costo > $0 (ignora mermas, cortesías y producción de $0)."
-            )
-
-        df_v = obtener_df("Ventas")
-        df_g = obtener_df("Gastos")
-
-        col_v_estado = buscar_columna(df_v, ["Estado"])
-        col_v_total = buscar_columna(df_v, ["Total"])
-        col_v_cant = buscar_columna(df_v, ["Cantidad", "Cant"])
-        col_v_fecha = buscar_columna(df_v, ["Fecha"])
-        col_v_prod = buscar_columna(df_v, ["Producto", "Sabor"])
-        col_v_cli = buscar_columna(df_v, ["Cliente"])
-        col_v_folio = buscar_columna(df_v, ["Folio"])
-        col_v_mp = None
-        if not df_v.empty:
-            for c in df_v.columns:
-                nc = normalizar_texto(c)
-                if "pago" in nc and "con" not in nc:
-                    col_v_mp = c
-                    break
-
-        col_g_costo = buscar_columna(df_g, ["Costo Total", "Costo"])
-        col_g_cat = buscar_columna(df_g, ["Categoria"])
-        col_g_prod = buscar_columna(df_g, ["Producto"])
-        col_g_cant = buscar_columna(df_g, ["Cantidad"])
-        col_g_fecha = buscar_columna(df_g, ["Fecha"])
-
-        roles_acumulados_meta = 0
-        if not df_v.empty and col_v_cant:
-            df_meta = df_v.copy()
-            df_meta["Cant_num"] = limpiar_numero_serie(df_meta[col_v_cant])
-            if col_v_estado:
-                est_m = df_meta[col_v_estado].apply(normalizar_texto)
-                df_meta = df_meta[~est_m.isin(["cancelado", "apartado"])]
-            roles_acumulados_meta = int(df_meta["Cant_num"].sum())
-
-        pct_meta = min(1.0, roles_acumulados_meta / float(META_ROLES_STAND))
-        st.markdown(f"#### 🎯 Meta del Proyecto: {roles_acumulados_meta} / {META_ROLES_STAND} Roles Vendidos (Financiamiento del Stand ${PRESUPUESTO_STAND:,.0f})")
-        st.progress(pct_meta, text=f"Avance de la Meta de 100 Roles: {int(pct_meta * 100)}%")
-
-        st.divider()
-        periodo = st.radio(
-            "🗓️ Filtrar análisis por periodo:",
-            ["Todo el historial", "Hoy", "Últimos 7 días", "Este mes"],
-            horizontal=True
-        )
-
-        hoy = datetime.date.today()
-
-        def filtrar_por_fecha(df, col_f):
-            if df.empty or not col_f or periodo == "Todo el historial":
-                return df
-            fechas_date = df[col_f].apply(parsear_fecha_segura)
-            if periodo == "Hoy":
-                return df[fechas_date == hoy]
-            elif periodo == "Últimos 7 días":
-                return df[fechas_date.apply(lambda d: d is not None and d >= (hoy - datetime.timedelta(days=7)))]
-            elif periodo == "Este mes":
-                return df[fechas_date.apply(lambda d: d is not None and d.month == hoy.month and d.year == hoy.year)]
-            return df
-
-        df_v_filt = filtrar_por_fecha(df_v, col_v_fecha)
-        df_g_filt = filtrar_por_fecha(df_g, col_g_fecha)
-
-        ingresos_totales = 0.0
-        monto_apartado = 0.0
-        unidades_vendidas_total = 0.0
-        ticket_promedio = 0.0
-        df_v_activas = pd.DataFrame()
-        df_v_apartados = pd.DataFrame()
-
-        if not df_v_filt.empty and col_v_total:
-            df_v_work = df_v_filt.copy()
-            df_v_work["Total_num"] = limpiar_numero_serie(df_v_work[col_v_total])
-            df_v_work["Cant_num"] = limpiar_numero_serie(df_v_work[col_v_cant]) if col_v_cant else 0.0
-
-            if col_v_estado:
-                est_norm = df_v_work[col_v_estado].apply(normalizar_texto)
-                df_v_activas = df_v_work[~est_norm.isin(["cancelado", "apartado"])].copy()
-                df_v_apartados = df_v_work[est_norm == "apartado"].copy()
-            else:
-                df_v_activas = df_v_work.copy()
-
-            ingresos_totales = float(df_v_activas["Total_num"].sum())
-            unidades_vendidas_total = float(df_v_activas["Cant_num"].sum())
-            if len(df_v_activas) > 0:
-                ticket_promedio = ingresos_totales / len(df_v_activas)
-            if not df_v_apartados.empty:
-                monto_apartado = float(df_v_apartados["Total_num"].sum())
-
-        df_g_reales = pd.DataFrame()
-        gastos_totales = 0.0
-        piezas_mermadas = 0.0
-        ingreso_perdido_merma = 0.0
-
-        if not df_g_filt.empty and col_g_costo:
-            df_g_work = df_g_filt.copy()
-            df_g_work["Costo_num"] = limpiar_numero_serie(df_g_work[col_g_costo])
-            df_g_reales = df_g_work[df_g_work["Costo_num"] > 0].copy()
-            gastos_totales = float(df_g_reales["Costo_num"].sum())
-
-            if col_g_cat and col_g_prod and col_g_cant:
-                cat_all_norm = df_g_work[col_g_cat].apply(normalizar_texto)
-                df_m = df_g_work[
-                    (cat_all_norm == "merma") &
-                    (df_g_work[col_g_prod].astype(str).str.contains("Rol|Masa", case=False, na=False))
-                ].copy()
-                if not df_m.empty:
-                    piezas_mermadas = float(limpiar_numero_serie(df_m[col_g_cant]).sum())
-                    ingreso_perdido_merma = piezas_mermadas * PRECIO_PIEZA_DEFAULT
-
-        utilidad_bruta = ingresos_totales - gastos_totales
-
-        r1_c1, r1_c2, r1_c3 = st.columns(3)
-        r1_c1.metric("💰 Ingresos Cobrados", f"${ingresos_totales:,.2f}")
-        r1_c2.metric("💸 Gastos Reales", f"${gastos_totales:,.2f}")
-        r1_c3.metric("📈 Utilidad Bruta", f"${utilidad_bruta:,.2f}")
-
-        r2_c1, r2_c2, r2_c3 = st.columns(3)
-        r2_c1.metric("⏳ Por Cobrar (Apartados)", f"${monto_apartado:,.2f}")
-        r2_c2.metric("🧾 Ticket Promedio", f"${ticket_promedio:,.2f}")
-        r2_c3.metric("🥐 Roles Vendidos", f"{int(unidades_vendidas_total)} pzas")
-
-        desglose_mp_lista = []
-        if not df_v_activas.empty and col_v_mp:
-            caja_mp_tmp = df_v_activas.groupby(col_v_mp, as_index=False)["Total_num"].sum()
-            desglose_mp_lista = [(r[col_v_mp], float(r["Total_num"])) for _, r in caja_mp_tmp.iterrows()]
-
-        top_sabores_lista = []
-        if not df_v_activas.empty and col_v_prod:
-            top_tmp = df_v_activas.groupby(col_v_prod, as_index=False)["Cant_num"].sum().sort_values("Cant_num", ascending=False)
-            top_sabores_lista = [(r[col_v_prod], float(r["Cant_num"])) for _, r in top_tmp.iterrows()]
-
-        st.markdown("")
-        rep_c1, rep_c2 = st.columns(2)
-        pdf_finanzas_bytes = generar_pdf_finanzas(
-            periodo, ingresos_totales, gastos_totales, utilidad_bruta,
-            monto_apartado, ticket_promedio, unidades_vendidas_total,
-            piezas_mermadas, ingreso_perdido_merma,
-            desglose_mp_lista, top_sabores_lista
-        )
-        rep_c1.download_button(
-            label=f"📥 DESCARGAR REPORTE FINANCIERO ({periodo}) — PDF",
-            data=pdf_finanzas_bytes,
-            file_name=f"reporte_finanzas_{normalizar_texto(periodo).replace(' ', '_')}.pdf",
-            mime="application/pdf",
-            type="primary",
-            use_container_width=True,
-        )
-        csv_ventas = df_v_filt.to_csv(index=False).encode("utf-8-sig") if not df_v_filt.empty else b""
-        rep_c2.download_button(
-            label=f"📊 EXPORTAR VENTAS ({periodo}) — CSV",
-            data=csv_ventas,
-            file_name=f"ventas_{normalizar_texto(periodo).replace(' ', '_')}.csv",
-            mime="text/csv",
-            use_container_width=True,
-            disabled=df_v_filt.empty,
-        )
-
-        if piezas_mermadas > 0:
-            st.warning(
-                f"📉 Merma registrada en el periodo: **{int(piezas_mermadas)} rol(es)/equiv.** "
-                f"(equivale a **${ingreso_perdido_merma:,.2f}** dejados de percibir a ${PRECIO_PIEZA_DEFAULT:.0f} c/u)."
-            )
-
-        st.divider()
-        st.markdown("#### 💵 Desglose de Caja (Efectivo vs Transferencia vs Tarjeta)")
-        if desglose_mp_lista:
-            cols_mp = st.columns(len(desglose_mp_lista))
-            for idx, (mp_nom, mp_val) in enumerate(desglose_mp_lista):
-                cols_mp[idx].metric(f"💳 {mp_nom}", f"${mp_val:,.2f}")
-        else:
-            st.info("Aún no hay ventas cobradas en este periodo.")
-
-        if not df_v_apartados.empty:
-            st.divider()
-            st.markdown("#### 📌 Resumen de Apartados Pendientes (Puedes cobrarlos directo en Punto de Venta)")
-            cols_mostrar = [c for c in [col_v_folio, col_v_fecha, col_v_cli, col_v_prod, col_v_cant, col_v_total] if c]
-            st.dataframe(df_v_apartados[cols_mostrar], use_container_width=True)
-
-        st.divider()
-        sim_h1, sim_h2 = st.columns([8, 1])
-        sim_h1.markdown("#### 🧮 Simulador de Rentabilidad por Costo Unitario")
-        with sim_h2:
-            boton_info(
-                "Simulador de Margen (Costeo Real Qué Rollo)",
-                "Ahora puedes ver tu costeo exacto por sabor en la pestaña 🧮 COSTEO Y RECETAS."
-            )
-
-        costo_unit_est = st.number_input(
-            "Costo unitario estimado de producir 1 rol ($)",
-            min_value=0.0,
-            step=1.0,
-            value=COSTO_PROMEDIO_ROL
-        )
-        cogs_estimado = unidades_vendidas_total * costo_unit_est
-        ganancia_neta_est = ingresos_totales - cogs_estimado
-        margen_pct = (ganancia_neta_est / ingresos_totales * 100) if ingresos_totales > 0 else 0.0
-
-        s1, s2, s3 = st.columns(3)
-        s1.metric("🏭 Costo Estimado (COGS)", f"${cogs_estimado:,.2f}")
-        s2.metric("💎 Ganancia Neta Est.", f"${ganancia_neta_est:,.2f}")
-        s3.metric("📊 Margen Neto", f"{margen_pct:.1f}%")
-
-        st.divider()
-        st.markdown("#### 📈 Gráficas de Desempeño")
-        g_col1, g_col2 = st.columns(2)
-
-        with g_col1:
-            st.markdown("**Ventas por Día ($)**")
-            if not df_v_activas.empty and col_v_fecha:
-                df_dias = df_v_activas.copy()
-                df_dias["Dia"] = df_dias[col_v_fecha].astype(str).str.split(" ").str[0]
-                ventas_dia = df_dias.groupby("Dia", as_index=False)["Total_num"].sum()
-                st.line_chart(data=ventas_dia, x="Dia", y="Total_num", color=HEX_CANELA)
-            else:
-                st.info("Sin ventas cobradas para graficar por día.")
-
-        with g_col2:
-            st.markdown("**Top Sabores / Combos (Unidades)**")
-            if not df_v_activas.empty and col_v_prod:
-                unid_prod = df_v_activas.groupby(col_v_prod, as_index=False)["Cant_num"].sum().sort_values("Cant_num", ascending=False)
-                st.bar_chart(data=unid_prod, x=col_v_prod, y="Cant_num", color=HEX_ROSA)
-            else:
-                st.info("Sin datos de productos vendidos.")
-
-        g_col3, g_col4 = st.columns(2)
-        with g_col3:
-            st.markdown("**Ingresos por Método de Pago ($)**")
-            if not df_v_activas.empty and col_v_mp:
-                caja_mp = df_v_activas.groupby(col_v_mp, as_index=False)["Total_num"].sum()
-                st.bar_chart(data=caja_mp, x=col_v_mp, y="Total_num", color=HEX_CANELA)
-            else:
-                st.info("Sin datos de métodos de pago.")
-
-        with g_col4:
-            st.markdown("**Gastos por Categoría (Solo Costo > $0)**")
-            if not df_g_reales.empty and col_g_cat:
-                fuga_cat = df_g_reales.groupby(col_g_cat, as_index=False)["Costo_num"].sum()
-                st.bar_chart(data=fuga_cat, x=col_g_cat, y="Costo_num", color=HEX_CAFE)
-            else:
-                st.info("Sin gastos con costo mayor a $0 en este periodo.")
-
-        st.divider()
-        st.markdown("#### 🔍 Auditoría de Mermas y Cortesías")
-        if not df_g.empty and col_g_cat:
-            df_aud_mc = df_g[df_g[col_g_cat].apply(normalizar_texto).isin(["merma", "cortesia"])].copy()
-            if not df_aud_mc.empty:
-                st.dataframe(df_aud_mc.iloc[::-1].reset_index(drop=True), use_container_width=True)
-            else:
-                st.info("No hay mermas ni cortesías registradas todavía.")
-
-        st.divider()
-        st.markdown("#### 🏦 Control de Deuda / Recuperación de Inversión")
-        try:
-            df_deudas = obtener_df("Deudas")
-            if not df_deudas.empty:
-                fila_deuda = df_deudas.iloc[0]
-                col_ac = buscar_columna(df_deudas, ["Acreedor"])
-                col_mo = buscar_columna(df_deudas, ["Monto Original"])
-                col_ab = buscar_columna(df_deudas, ["Abonos Pagados"])
-                col_sa = buscar_columna(df_deudas, ["Saldo Pendiente"])
-
-                acreedor = str(fila_deuda[col_ac]) if col_ac else "Inversión Inicial"
-                monto_orig = float(str(fila_deuda[col_mo]).replace("$", "").replace(",", "") or 0) if col_mo else 0.0
-                abonos = float(str(fila_deuda[col_ab]).replace("$", "").replace(",", "") or 0) if col_ab else 0.0
-                saldo = float(str(fila_deuda[col_sa]).replace("$", "").replace(",", "") or 0) if col_sa else max(0.0, monto_orig - abonos)
-
-                d1, d2, d3 = st.columns(3)
-                d1.metric("Monto Original", f"${monto_orig:,.2f}")
-                d2.metric("Abonos Pagados", f"${abonos:,.2f}")
-                d3.metric("Saldo Pendiente", f"${saldo:,.2f}")
-
-                progreso = min(1.0, max(0.0, abonos / monto_orig)) if monto_orig > 0 else 1.0
-                st.progress(progreso, text=f"Recuperación / Pago: {int(progreso * 100)}%")
-
-                if saldo > 0 and sheet_deudas is not None:
-                    with st.expander("💸 Registrar abono"):
-                        with st.form("form_abono_roles"):
-                            abono_monto = st.number_input("Cantidad a abonar ($)", min_value=1.0, max_value=float(saldo), step=50.0)
-                            if st.form_submit_button("Registrar Abono", type="primary"):
-                                nuevo_abono = abonos + float(abono_monto)
-                                nuevo_saldo = max(0.0, saldo - float(abono_monto))
-                                ejecutar_con_reintento(sheet_deudas.update_cell, 2, 3, round(nuevo_abono, 2))
-                                ejecutar_con_reintento(sheet_deudas.update_cell, 2, 4, round(nuevo_saldo, 2))
-                                registrar_ledger(sheet_gas, f"Abono a {acreedor}", abono_monto, 1, "Pago de Deuda")
-                                st.cache_data.clear()
-                                st.success(f"✅ Abono de ${abono_monto:,.2f} registrado.")
-                                st.rerun()
-                elif saldo <= 0 and monto_orig > 0:
-                    st.success("🎉 ¡Inversión / deuda liquidada al 100%!")
-            else:
-                st.info("Agrega una fila en la pestaña 'Deudas' de Google Sheets para controlar tu inversión inicial.")
-        except Exception as e:
-            st.info(f"Revisa la pestaña 'Deudas' en tu Google Sheet: {e}")
-
-        with st.expander("🔍 Ver tabla cruda de Ventas y Gastos (para auditoría rápida)"):
-            st.write("**Últimas ventas registradas:**")
-            st.dataframe(df_v.tail(10) if not df_v.empty else pd.DataFrame(), use_container_width=True)
-            st.write("**Últimos gastos registrados:**")
-            st.dataframe(df_g.tail(10) if not df_g.empty else pd.DataFrame(), use_container_width=True)
+        render_tab_finanzas_cfo(ctx)
