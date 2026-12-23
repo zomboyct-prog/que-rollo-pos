@@ -30,6 +30,7 @@ from db_sheets import (
     guardar_insumo_catalogo,
     reemplazar_hoja_completa,
 )
+from pdf_utils import generar_pdf_costeo_activos
 
 
 # ==========================================
@@ -942,6 +943,20 @@ def render_tab_costeo(ctx):
     if alertas_margen:
         st.info("📉 **Sabores debajo de tu margen objetivo en el escenario actual:** " + " | ".join(alertas_margen[:5]))
 
+    # --- BOTÓN DE DESCARGA PDF: RESUMEN DE COSTOS SOLO DE ROLES ACTIVOS ---
+    activos_count = len([s for s in carta_real if s.get("Activo", False)])
+    pdf_costos_activos = generar_pdf_costeo_activos(
+        carta_real, carta_cons, res_base, res_op, costo_emp_ind, cfg
+    )
+    st.download_button(
+        label=f"📥 DESCARGAR RESUMEN DE COSTOS Y GANANCIAS (SOLO {activos_count} ROLES ACTIVOS) — PDF",
+        data=pdf_costos_activos,
+        file_name="resumen_costos_roles_activos_que_rollo.pdf",
+        mime="application/pdf",
+        type="primary",
+        use_container_width=True,
+    )
+
     # --- RESUMEN EJECUTIVO ESTILO EXCEL (COSTO POR PORCIÓN, LOTE, UTILIDAD) ---
     _render_resumen_estilo_excel(carta_real, carta_cons, res_base, res_op, costo_emp_ind, cfg)
 
@@ -957,6 +972,135 @@ def render_tab_costeo(ctx):
     # SUB-TAB 1: CATÁLOGO MAESTRO DE INSUMOS Y RENDIMIENTO
     # ==========================================================
     with subtabs[0]:
+        # --- CALCULADORA DE OFERTAS EN EL SÚPER (COMPARADOR DE PRECIOS) ---
+        st.markdown("#### 🛒 Calculadora de Ofertas en el Súper (¿Me conviene comprar esta promo?)")
+        st.caption(
+            "Cuando estés en el súper y veas una oferta (ej. Nutella en descuento o mantequilla en otro tamaño), "
+            "elige tu insumo actual, captura el precio y contenido de la promo, y te diré al instante si te conviene."
+        )
+        insumos_comparables = sorted([
+            d["nombre"] for d in catalogo.values()
+            if normalizar_texto(d["categoria"]) != "preparaciones" and d["costo_unitario"] > 0
+        ])
+        if insumos_comparables:
+            cmp_c1, cmp_c2, cmp_c3, cmp_c4 = st.columns([1.7, 1.0, 1.0, 0.9])
+            ins_cmp_sel = cmp_c1.selectbox(
+                "🔍 Insumo que estás viendo en el súper:",
+                insumos_comparables,
+                key="cmp_super_insumo",
+            )
+            cur_cmp = catalogo[normalizar_texto(ins_cmp_sel)]
+            uni_base_cmp = normalizar_texto(cur_cmp["unidad"])
+
+            # Opciones inteligentes de unidad según cómo se guarda en tu catálogo
+            if uni_base_cmp == "g":
+                opts_uni_oferta = ["g", "kg"]
+            elif uni_base_cmp == "ml":
+                opts_uni_oferta = ["ml", "L"]
+            else:
+                opts_uni_oferta = ["pz"]
+
+            precio_oferta = cmp_c2.number_input(
+                "🏷️ Precio de oferta ($):",
+                min_value=0.1,
+                step=1.0,
+                value=max(1.0, round(float(cur_cmp["precio_presentacion"]) * 0.9, 2)),
+                key="cmp_super_precio",
+            )
+            cant_oferta = cmp_c3.number_input(
+                "📦 Contenido del envase:",
+                min_value=0.01,
+                step=10.0 if opts_uni_oferta[0] in ("g", "ml") else 1.0,
+                value=float(cur_cmp["contenido_presentacion"]),
+                key="cmp_super_cant",
+            )
+            uni_oferta = cmp_c4.selectbox("Unidad:", opts_uni_oferta, key="cmp_super_uni")
+
+            # Conversión exacta a unidad base del catálogo (g, ml o pz)
+            factor_conv = 1000.0 if uni_oferta in ("kg", "L") else 1.0
+            contenido_base_oferta = max(0.0001, float(cant_oferta) * factor_conv)
+            cu_actual = float(cur_cmp["costo_unitario"])
+            cu_oferta = float(precio_oferta) / contenido_base_oferta
+
+            # Referencia legible (por kg / L o por pz)
+            mult_legible = 1000.0 if uni_base_cmp in ("g", "ml") else 1.0
+            etiq_legible = "kg" if uni_base_cmp == "g" else ("L" if uni_base_cmp == "ml" else "pz")
+            precio_ref_actual = cu_actual * mult_legible
+            precio_ref_oferta = cu_oferta * mult_legible
+
+            diff_pct = ((cu_oferta - cu_actual) / cu_actual * 100.0) if cu_actual > 0 else 0.0
+            ahorro_por_unidad_ref = precio_ref_actual - precio_ref_oferta
+            ahorro_equiv_paq = (cu_actual - cu_oferta) * float(cur_cmp["contenido_presentacion"])
+
+            if diff_pct <= -1.0:
+                st.success(
+                    f"🟢 **¡SÍ TE CONVIENE COMPRARLO!** Ahorras **{abs(diff_pct):.1f}%** "
+                    f"(**${abs(ahorro_por_unidad_ref):,.2f} menos por {etiq_legible}**). "
+                    f"Equivale a ahorrarte **${abs(ahorro_equiv_paq):,.2f}** respecto a tu paquete habitual en **{cur_cmp['proveedor']}**."
+                )
+            elif diff_pct >= 1.0:
+                st.error(
+                    f"🔴 **NO TE CONVIENE — ESTÁ MÁS CARO (+{diff_pct:.1f}%)**. "
+                    f"Pagarías **${abs(ahorro_por_unidad_ref):,.2f} extra por {etiq_legible}** "
+                    f"frente a tu precio normal en **{cur_cmp['proveedor']}**."
+                )
+            else:
+                st.warning(
+                    f"🟡 **PRÁCTICAMENTE EL MISMO PRECIO ({diff_pct:+.1f}%)**. "
+                    f"Solo cómpralo si te ahorra una vuelta al súper."
+                )
+
+            cm1, cm2, cm3, cm4 = st.columns(4)
+            cm1.metric(
+                f"📌 Tu Precio Actual ({cur_cmp['proveedor'][:16]})",
+                f"${precio_ref_actual:,.2f} / {etiq_legible}",
+                delta=f"${cur_cmp['precio_presentacion']:,.2f} x {cur_cmp['contenido_presentacion']:g} {cur_cmp['unidad']}",
+                delta_color="off",
+            )
+            cm2.metric(
+                "🛒 Precio de esta Oferta",
+                f"${precio_ref_oferta:,.2f} / {etiq_legible}",
+                delta=f"${precio_oferta:,.2f} x {contenido_base_oferta:g} {cur_cmp['unidad']}",
+                delta_color="off",
+            )
+            cm3.metric(
+                "⚖️ Diferencia (%)",
+                f"{diff_pct:+.1f}%",
+                delta="Más barato ✅" if diff_pct < 0 else ("Más caro ❌" if diff_pct > 0 else "Igual"),
+                delta_color="off",
+            )
+            cm4.metric(
+                f"💵 Ahorro x {etiq_legible}",
+                f"${ahorro_por_unidad_ref:+,.2f}",
+                delta=f"x paq. hab.: ${ahorro_equiv_paq:+,.2f}",
+                delta_color="off",
+            )
+
+            with st.expander("💾 ¿Sí lo compraste en oferta? Actualizar mi catálogo en 1 clic"):
+                prov_oferta_nuevo = st.text_input(
+                    "Dónde lo compraste (opcional):",
+                    value=f"Promo Súper ({cur_cmp['proveedor']})",
+                    key="cmp_super_prov_new",
+                )
+                if st.button("✅ ACTUALIZAR PRECIO DE ESTE INSUMO CON LA OFERTA", type="primary", key="btn_apply_super_offer"):
+                    guardar_insumo_catalogo(
+                        sheet_inv,
+                        cur_cmp["nombre"],
+                        cur_cmp["unidad"],
+                        cur_cmp["categoria"],
+                        prov_oferta_nuevo.strip() or cur_cmp["proveedor"],
+                        cur_cmp["unidad_compra"],
+                        precio_oferta,
+                        contenido_base_oferta,
+                        cur_cmp["peso_equiv_g"],
+                        cur_cmp["stock_minimo"],
+                        cur_cmp["es_critico"],
+                    )
+                    st.cache_data.clear()
+                    st.success(f"✅ Precio de '{cur_cmp['nombre']}' actualizado a ${precio_oferta:,.2f} / {contenido_base_oferta:g} {cur_cmp['unidad']}.")
+                    st.rerun()
+
+        st.divider()
         st.markdown("#### 🧂 Catálogo Maestro de Insumos, Toppings y Empaques")
         st.caption(
             "Conversión inteligente: si compras en **kg/L** e indicas el contenido en **g/ml** (ej. `1000` g o `1360` g), "
